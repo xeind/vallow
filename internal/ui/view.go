@@ -136,8 +136,9 @@ func (m Model) renderRow(r row, selected bool, w int) string {
 		gap = 1
 	}
 	if selected {
-		line := "   " + title + strings.Repeat(" ", gap) + note
-		return sSelected.Width(w).Render(truncate(line, w))
+		selDot := severityStyle(r.severity).Background(cSel).Render("●")
+		return sSelected.Render("   ") + selDot +
+			sSelected.Width(w-4).Render(" "+title+strings.Repeat(" ", gap-1)+note)
 	}
 	return "   " + dot + " " + sTitle.Render(title) +
 		strings.Repeat(" ", gap) + sDim.Render(note)
