@@ -48,6 +48,14 @@ go install .             # installs to ~/go/bin — add it to PATH for tmux
 
 Requires the `fallow` CLI (v3) on PATH: `npm i -g fallow`.
 
+## Git hooks
+
+Hooks live in `.githooks/` (enabled via `git config core.hooksPath .githooks`,
+already set locally; re-run after a fresh clone):
+
+- **pre-commit** — `gofmt -w` on staged Go files, auto re-staged
+- **pre-push** — fails on unformatted files, `go vet`, or failing tests
+
 ## tmux popup
 
 Same pattern as the lazygit binding in `~/.config/tmux/tmux.conf`

@@ -55,14 +55,14 @@ type Model struct {
 	cmd       string
 	extraArgs []string
 
-	report  *fallow.Report
-	groups  [tabCount][]group
-	gcursor [tabCount]int // selected group per tab
-	cursor  [tabCount]int // selected finding within the active group
-	offset  [tabCount]int
-	active  tab
-	loading bool
-	status  string
+	report   *fallow.Report
+	groups   [tabCount][]group
+	gcursor  [tabCount]int // selected group per tab
+	cursor   [tabCount]int // selected finding within the active group
+	offset   [tabCount]int
+	active   tab
+	loading  bool
+	status   string
 	showHelp bool
 
 	filtering bool

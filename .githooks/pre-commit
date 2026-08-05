@@ -1,0 +1,7 @@
+#!/bin/sh
+# Auto-format staged Go files, then re-stage them.
+files=$(git diff --cached --name-only --diff-filter=ACM -- '*.go')
+[ -z "$files" ] && exit 0
+
+gofmt -w $files
+git add $files

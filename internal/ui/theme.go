@@ -142,11 +142,24 @@ func apply(t Theme) {
 	vallowStyle = buildChromaStyle(t)
 }
 
-func severityStyle(sev string) lipgloss.Style {
+// severityRank: 2 = bad, 1 = warn, 0 = none/unknown.
+func severityRank(sev string) int {
 	switch sev {
-	case "critical", "high", "severe", "both", "crap":
-		return sBad
+	case "critical", "high", "severe", "both", "crap", "all",
+		"cognitive_crap", "cyclomatic_crap":
+		return 2
 	case "moderate", "medium", "cyclomatic", "cognitive":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func severityStyle(sev string) lipgloss.Style {
+	switch severityRank(sev) {
+	case 2:
+		return sBad
+	case 1:
 		return sWarn
 	default:
 		return sDim

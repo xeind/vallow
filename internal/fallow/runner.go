@@ -65,8 +65,8 @@ type combined struct {
 	Kind      string          `json:"kind"`
 	Version   string          `json:"version"`
 	ElapsedMs int             `json:"elapsed_ms"`
-	Check     json.RawMessage `json:"check"`     // v3
-	DeadCode  json.RawMessage `json:"dead_code"` // v2
+	Check     json.RawMessage `json:"check"`       // v3
+	DeadCode  json.RawMessage `json:"dead_code"`   // v2
 	DupesV3   json.RawMessage `json:"dupes"`       // v3
 	Dupes     json.RawMessage `json:"duplication"` // v2
 	Health    json.RawMessage `json:"health"`

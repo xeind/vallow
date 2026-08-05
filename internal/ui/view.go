@@ -123,7 +123,7 @@ func (m Model) viewGroups(w, h int) string {
 			b.WriteString(sSelected.Width(w).Render(line))
 		} else {
 			b.WriteString(sTitle.Render(" "+title) +
-				strings.Repeat(" ", gap) + sDim.Render(count))
+				strings.Repeat(" ", gap) + groupSeverityStyle(g).Render(count))
 		}
 		if i < len(gs)-1 && i < h-1 {
 			b.WriteString("\n")
@@ -197,6 +197,25 @@ func (m Model) renderRow(r row, selected bool, w, noteW int, maxScore float64) s
 	dot := severityStyle(r.severity).Render("●")
 	return "   " + dot + " " + sTitle.Render(title) +
 		strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)
+}
+
+// groupSeverityStyle rolls up the worst severity in the group: any bad-tier
+// child → bad, any warn-tier → warn, none → healthy green.
+func groupSeverityStyle(g group) lipgloss.Style {
+	worst := severityRank(g.severity)
+	for _, r := range g.children {
+		if rank := severityRank(r.severity); rank > worst {
+			worst = rank
+		}
+	}
+	switch worst {
+	case 2:
+		return sBad
+	case 1:
+		return sWarn
+	default:
+		return sGood
+	}
 }
 
 // noteStyle colors numeric annotations by tier within the visible list.
