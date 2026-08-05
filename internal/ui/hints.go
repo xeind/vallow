@@ -18,15 +18,20 @@ func (m Model) hints() []hint {
 	case m.filtering:
 		return []hint{{"↵", "keep"}, {"esc", "clear"}}
 	}
-	// keep it short: movement keys are taught inline by the tier rows, the
-	// rest lives behind ?. Only next-likely actions earn a chip.
-	common := []hint{{"/", "filter"}, {"r", "refresh"}, {"?", "help"}}
+	// keep it short: movement is taught by the panels themselves, the rest
+	// lives behind ?. Only next-likely actions earn a chip.
+	common := []hint{{"/", "filter"}}
+	if !m.loading {
+		common = append(common, hint{"r", "refresh"})
+	}
+	common = append(common, hint{"?", "help"})
 	if m.drillRows != nil {
 		return append([]hint{{"↵", "open"}, {"H", "back"}, {"y", "copy"}}, common...)
 	}
 	if sel := m.selected(); sel != nil {
 		if len(sel.locs) > 0 {
-			return append([]hint{{"L", "locations"}, {"y", "copy"}}, common...)
+			// enter drills here too — say so on the key whose meaning changed
+			return append([]hint{{"↵/L", "locations"}, {"y", "copy"}}, common...)
 		}
 		return append([]hint{{"↵", "open"}, {"y", "copy"}}, common...)
 	}

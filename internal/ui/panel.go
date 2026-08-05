@@ -9,7 +9,7 @@ import (
 // panel draws a rounded-border box with the title embedded in the top border
 // and an optional footer embedded bottom-right — lazygit style.
 //
-//	╭─ Findings ────────────╮
+//	╭─ 2─Dupes ─────────────╮
 //	│ …                     │
 //	╰──────────────── 3/41 ─╯
 func panel(title, hint, footer, content string, w, h int, focused bool) string {

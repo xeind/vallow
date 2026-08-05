@@ -103,6 +103,19 @@ func TestViewRendersPanesAndFindings(t *testing.T) {
 			mm.gcursor[tabHealth], mm.cursor[tabHealth])
 	}
 
+	// help is modal: keys must not fire behind the overlay, esc closes it
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = press(m, "?")
+	before := m.(Model).cursor[m.(Model).active]
+	m = press(m, "j")
+	if got := m.(Model).cursor[m.(Model).active]; got != before {
+		t.Errorf("cursor moved behind help overlay: %d -> %d", before, got)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEscape})
+	if m.(Model).showHelp {
+		t.Error("esc must close help")
+	}
+
 	// navigation must not panic on empty filter results
 	m = press(m, "/")
 	m = press(m, "zzzznothing")
@@ -133,5 +146,22 @@ func TestNoteColumnAligned(t *testing.T) {
 		if got != w {
 			t.Fatalf("row width %d != %d for %q", got, w, r.title)
 		}
+	}
+}
+
+func TestWideRuneNotesDoNotPanic(t *testing.T) {
+	m := New("/tmp", "fallow", nil, nil)
+	// CJK note wider in cells than in runes — regression for the
+	// strings.Repeat negative-count panic in renderRow
+	r := row{title: "x", note: "日本語日本語", severity: "high"}
+	for w := 4; w < 40; w++ {
+		for noteW := 1; noteW < 12; noteW++ {
+			_ = m.renderRow(r, false, true, w, noteW, 0)
+			_ = m.renderRow(r, true, true, w, noteW, 0)
+			_ = m.renderRow(r, true, false, w, noteW, 0)
+		}
+	}
+	if got := truncate("日本語", 4); lipgloss.Width(got) > 4 {
+		t.Errorf("truncate returned display width %d > 4: %q", lipgloss.Width(got), got)
 	}
 }

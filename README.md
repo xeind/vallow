@@ -34,8 +34,8 @@ by adding an entry to the map.
 
 | Key | Action |
 |---|---|
-| `1` `2` `3`, `tab`/`shift+tab` | switch tab (Dead Code / Dupes / Health) |
-| `h`/`l`, `←`/`→` | previous/next group (`J`/`K` also work) |
+| `1` `2` `3`, `tab`/`shift+tab` | focus panel (Dead Code / Dupes / Health) |
+| `h`/`l`, `←`/`→` | previous/next group (`K`/`J` do the same) |
 | `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move findings |
 | `enter` | open finding in `$EDITOR` at line (on a dupe: drill into locations) |
 | `L` / `H` | enter / leave a clone's locations |
@@ -44,7 +44,7 @@ by adding an entry to the map.
 | `/` | filter findings in the active group, `esc` clears |
 | `r` | re-run fallow |
 | `?` | help |
-| `q` | quit |
+| `q`, `ctrl+c` | quit |
 
 ## Build
 

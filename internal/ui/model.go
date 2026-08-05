@@ -34,10 +34,10 @@ type row struct {
 	line     int
 	severity string
 	stats    []kv  // detail-pane table
-	locs     []row // drill-in rows (a clone's locations); enter descends
+	locs     []row // drill-in rows (a clone's locations); enter/L descends
 }
 
-// group is one entry in the Groups rail.
+// group is one selectable group of findings within an area panel.
 type group struct {
 	id       string
 	title    string
@@ -153,26 +153,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.filtering {
 			return m.updateFilter(msg)
 		}
+		// help is modal: nothing may fire invisibly behind the overlay
+		if m.showHelp {
+			switch msg.String() {
+			case "?", "esc":
+				m.showHelp = false
+			case "q", "ctrl+c":
+				return m, tea.Quit
+			}
+			return m, nil
+		}
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "?":
 			m.showHelp = !m.showHelp
 		case "tab":
-			m.exitDrill()
-			m.active = (m.active + 1) % tabCount
+			m.switchTab((m.active + 1) % tabCount)
 		case "shift+tab":
-			m.exitDrill()
-			m.active = (m.active + tabCount - 1) % tabCount
+			m.switchTab((m.active + tabCount - 1) % tabCount)
 		case "1":
-			m.exitDrill()
-			m.active = tabDead
+			m.switchTab(tabDead)
 		case "2":
-			m.exitDrill()
-			m.active = tabDupes
+			m.switchTab(tabDupes)
 		case "3":
-			m.exitDrill()
-			m.active = tabHealth
+			m.switchTab(tabHealth)
 		case "l", "right", "J":
 			m.exitDrill()
 			m.moveGroup(1)
@@ -189,9 +194,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "k", "up":
 			m.move(-1)
 		case "]":
-			m.previewOff += previewStep
+			m.scrollPreview(previewStep)
 		case "[":
-			m.previewOff -= previewStep
+			m.scrollPreview(-previewStep)
 		case "y":
 			return m, m.yankPath()
 		case "ctrl+d":
@@ -201,6 +206,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "g":
 			m.cursor[m.active] = 0
 			m.offset[m.active] = 0
+			m.previewOff = 0
 		case "G":
 			m.move(len(m.visibleRows()))
 		case "/":
@@ -209,6 +215,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "esc":
 			if m.drillRows != nil {
 				m.exitDrill()
+				if m.query != "" {
+					m.status = "filter still active: /" + m.query
+				}
 			} else {
 				m.query = ""
 			}
@@ -264,8 +273,8 @@ func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filtering = false
 		m.query = ""
 	case "backspace":
-		if len(m.query) > 0 {
-			m.query = m.query[:len(m.query)-1]
+		if r := []rune(m.query); len(r) > 0 {
+			m.query = string(r[:len(r)-1]) // byte-slicing splits multibyte runes
 		}
 	default:
 		if msg.Type == tea.KeyRunes {
@@ -277,6 +286,30 @@ func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 const previewStep = 8 // lines per preview scroll ([ / ])
+
+// switchTab moves focus to another area panel, clearing per-view state that
+// would silently follow (drill, filter, preview scroll).
+func (m *Model) switchTab(t tab) {
+	m.exitDrill()
+	m.query = ""
+	m.previewOff = 0
+	m.active = t
+}
+
+// scrollPreview adjusts the preview offset, clamped to the file so dead
+// keypresses don't accumulate past the ends.
+func (m *Model) scrollPreview(delta int) {
+	sel := m.selected()
+	if sel == nil || sel.path == "" {
+		return
+	}
+	m.previewOff += delta
+	if data, err := os.ReadFile(sel.path); err == nil {
+		lines := strings.Count(string(data), "\n") + 1
+		base := max(sel.line, 1)
+		m.previewOff = max(1-base, min(m.previewOff, lines-base))
+	}
+}
 
 // yankPath copies the selected finding's path:line to the clipboard.
 func (m *Model) yankPath() tea.Cmd {
@@ -345,6 +378,7 @@ func (m *Model) enterDrill() {
 	m.drillPrev = m.cursor[m.active]
 	m.cursor[m.active] = 0
 	m.offset[m.active] = 0
+	m.previewOff = 0
 }
 
 func (m *Model) exitDrill() {
@@ -355,6 +389,7 @@ func (m *Model) exitDrill() {
 	m.drillTitle = ""
 	m.cursor[m.active] = m.drillPrev
 	m.offset[m.active] = 0
+	m.previewOff = 0
 }
 
 // visibleRows returns the drill-in rows if descended, else the active
@@ -449,7 +484,7 @@ func deltaNote(before, after int) string {
 	}
 }
 
-// rebuildGroups shapes the report into the Groups rail per tab.
+// rebuildGroups shapes the report into groups per area panel.
 func (m *Model) rebuildGroups() {
 	for i := range m.groups {
 		m.groups[i] = nil

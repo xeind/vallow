@@ -14,7 +14,7 @@ const previewContext = 9 // lines above/below the finding
 
 func (m Model) View() string {
 	if m.width == 0 {
-		return "loading…"
+		return "" // no size yet — first WindowSizeMsg is instants away
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,
 		m.viewBody(),
@@ -28,7 +28,7 @@ func (m Model) View() string {
 func (m Model) groupChipsFor(t tab, avail int, focused bool) string {
 	gs := m.groups[t]
 	if len(gs) == 0 {
-		return sDim.Render(" no groups")
+		return "" // the list below says "✓ no findings" — one voice is enough
 	}
 	cur := min(m.gcursor[t], len(gs)-1)
 	if focused {
@@ -36,17 +36,29 @@ func (m Model) groupChipsFor(t tab, avail int, focused bool) string {
 	}
 
 	activeStyle := sTabActive
+	activeBg := cSel
 	if !focused {
 		activeStyle = sSelectedHdr.Padding(0, 1)
+		activeBg = cSurface
 	}
 	chips := make([]string, len(gs))
 	for i, g := range gs {
 		count := fmt.Sprintf("%d", len(g.children))
 		if i == cur {
-			chips[i] = activeStyle.Render(g.title + " " + count)
+			// keep the severity signal on the count even when selected
+			ns := activeStyle.UnsetPadding()
+			cntStyle := ns
+			if r := groupWorstRank(g); r > 0 {
+				cntStyle = severityRankStyle(r).Background(activeBg).Bold(true)
+			}
+			chips[i] = ns.Render(" "+g.title+" ") + cntStyle.Render(count) + ns.Render(" ")
 		} else {
 			chips[i] = sTab.Render(g.title+" ") + groupSeverityStyle(g).Render(count) + " "
 		}
+	}
+	// a lone over-wide active chip must still show — truncated, not hidden
+	if lipgloss.Width(chips[cur]) > avail {
+		return activeStyle.Render(truncate(gs[cur].title, max(3, avail-2)))
 	}
 	start := 0
 	widthFrom := func(s int) int {
@@ -99,6 +111,10 @@ func (m Model) viewBody() string {
 		return m.viewHelp()
 	}
 	bodyH := m.height - 1 // footer
+	if m.width < 40 || bodyH < 12 {
+		return lipgloss.Place(m.width, max(1, bodyH), lipgloss.Center, lipgloss.Center,
+			sDim.Render("terminal too small — need at least 40×13"))
+	}
 
 	// lazygit proportions: side column ~1/3, main panel the rest
 	listW := max(m.width*30/100, min(m.width*40/100, 46))
@@ -138,10 +154,11 @@ func (m Model) areaPanel(i tab, w, h int) string {
 	if focused && m.query != "" {
 		title += fmt.Sprintf(" /%s", m.query)
 	}
+	// count always shows; Health's score badge is additional, not a replacement
 	hint := fmt.Sprintf("%d", total)
 	if i == tabHealth {
 		if badge := m.healthBadge(); badge != "" {
-			hint = badge
+			hint += " " + badge
 		}
 	}
 
@@ -241,16 +258,19 @@ func (m Model) renderRow(r row, selected, focused bool, w, noteW int, maxScore f
 		strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)
 }
 
-// groupSeverityStyle rolls up the worst severity in the group: any bad-tier
-// child → bad, any warn-tier → warn, none → healthy green.
-func groupSeverityStyle(g group) lipgloss.Style {
+// groupWorstRank rolls up the worst severity rank present in the group.
+func groupWorstRank(g group) int {
 	worst := severityRank(g.severity)
 	for _, r := range g.children {
 		if rank := severityRank(r.severity); rank > worst {
 			worst = rank
 		}
 	}
-	switch worst {
+	return worst
+}
+
+func severityRankStyle(rank int) lipgloss.Style {
+	switch rank {
 	case 2:
 		return sBad
 	case 1:
@@ -259,6 +279,10 @@ func groupSeverityStyle(g group) lipgloss.Style {
 		// dim, not green: a group of findings is never "healthy"
 		return sDim
 	}
+}
+
+func groupSeverityStyle(g group) lipgloss.Style {
+	return severityRankStyle(groupWorstRank(g))
 }
 
 // noteStyle colors numeric annotations by tier within the visible list.
@@ -374,12 +398,19 @@ func (m Model) preview(sel *row, w, h int) string {
 	if err != nil {
 		return sFaint.Render("cannot read " + filepath.Base(sel.path))
 	}
-	src := strings.ReplaceAll(string(data), "\t", "    ")
+	// normalize CRLF: a stray \r written into a panel row resets the terminal
+	// cursor and the padding overwrites the border
+	src := strings.ReplaceAll(string(data), "\r\n", "\n")
+	src = strings.ReplaceAll(src, "\r", "")
+	src = strings.ReplaceAll(src, "\t", "    ")
 	styled := highlightLines(sel.path, src)
 	plain := strings.Split(src, "\n")
 
 	hit := max(sel.line, 1)
-	center := hit + m.previewOff
+	if hit > len(plain) {
+		hit = -1 // file shrank since the report — don't highlight a wrong line
+	}
+	center := max(sel.line, 1) + m.previewOff
 	if center < 1 {
 		center = 1
 	}
@@ -412,7 +443,8 @@ func (m Model) preview(sel *row, w, h int) string {
 
 func (m Model) viewFooter() string {
 	if m.filtering {
-		return sAccent.Render(" /") + sTitle.Render(m.query) + sDim.Render("▌  ") +
+		q := truncate(m.query, max(8, m.width/3)) // long queries must not wrap the frame
+		return sAccent.Render(" /") + sTitle.Render(q) + sDim.Render("▌  ") +
 			renderHints(m.hints(), m.width/2)
 	}
 	status := m.status
@@ -428,32 +460,44 @@ func (m Model) viewHelp() string {
 	help := `
   vallow — fallow findings TUI
 
-  1 / 2 / 3       jump to Dead Code / Dupes / Health
-  tab / shift+tab cycle tabs
-  h / l, ←/→      previous / next group (J/K also work)
+  1 / 2 / 3       focus the Dead Code / Dupes / Health panel
+  tab / shift+tab cycle panel focus
+  h / l, ←/→      previous / next group (K / J do the same)
   j/k, ↑/↓        move findings    ctrl+d/u  half page    g/G  top/bottom
-  enter           open finding in $EDITOR at line
-  L / H           enter / leave a clone's locations (enter and esc work too)
+  enter           open finding in $EDITOR (on a clone: enter its locations)
+  L / H           enter / leave a clone's locations (esc leaves too)
   [ / ]           scroll the code preview
   y               copy path:line to clipboard
-  /               filter findings in the active group    esc  clear
+  /               filter the focused panel's findings    esc  clear
   r               re-run fallow
-  ?               toggle this help
-  q               quit
+  ?               toggle this help (esc closes)
+  q, ctrl+c       quit
 `
 	return panel("Help", "", "", sTitle.Render(help), m.width, m.height-1, true)
 }
 
+// truncate trims s to DISPLAY width w. Runes are not columns — CJK/emoji
+// occupy two cells, and padding math downstream (strings.Repeat) relies on
+// the result truly fitting, else it panics on a negative count.
 func truncate(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	r := []rune(s)
-	if len(r) <= w {
+	if lipgloss.Width(s) <= w {
 		return s
 	}
-	if w <= 1 {
+	if w == 1 {
 		return "…"
 	}
-	return string(r[:w-1]) + "…"
+	var b strings.Builder
+	used := 0
+	for _, r := range s {
+		rw := lipgloss.Width(string(r))
+		if used+rw > w-1 {
+			break
+		}
+		b.WriteRune(r)
+		used += rw
+	}
+	return b.String() + "…"
 }
