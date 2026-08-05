@@ -30,7 +30,21 @@ Extra args after the flags pass through to fallow: `vallow --root . -- --product
 ## Build
 
 ```sh
-go build -o vallow .
+go build -o vallow .     # local binary
+go install .             # installs to ~/go/bin — add it to PATH for tmux
 ```
 
 Requires the `fallow` CLI (v3) on PATH: `npm i -g fallow`.
+
+## tmux popup
+
+Same pattern as the lazygit binding in `~/.config/tmux/tmux.conf`
+(`prefix + g`). Add `prefix + F` for vallow:
+
+```tmux
+# Display vallow
+bind -r F display-popup -d '#{pane_current_path}' -w90% -h90% -E vallow
+```
+
+Reload with `tmux source ~/.config/tmux/tmux.conf`. The popup runs vallow
+against the pane's current directory, so open it from inside the project.

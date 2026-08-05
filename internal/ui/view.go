@@ -15,16 +15,17 @@ func (m Model) View() string {
 	if m.width == 0 {
 		return "loading…"
 	}
-	header := m.viewTabs()
-	body := m.viewBody()
-	footer := m.viewFooter()
-	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+	return lipgloss.JoinVertical(lipgloss.Left,
+		m.viewTabs(),
+		m.viewBody(),
+		m.viewFooter(),
+	)
 }
 
 func (m Model) viewTabs() string {
 	var tabs []string
 	for i := tab(0); i < tabCount; i++ {
-		label := fmt.Sprintf("%s %s", tabNames[i], sFaint.Render(fmt.Sprintf("%d", len(m.rows[i]))))
+		label := fmt.Sprintf("[%d] %s %d", i+1, tabNames[i], len(m.rows[i]))
 		if i == m.active {
 			tabs = append(tabs, sTabActive.Render(label))
 		} else {
@@ -43,7 +44,7 @@ func (m Model) viewTabs() string {
 		if s.Score < 60 {
 			style = sBad
 		}
-		right = style.Render(fmt.Sprintf("health %d %s", s.Score, s.Grade))
+		right = style.Render(fmt.Sprintf("● health %d %s", s.Score, s.Grade))
 	}
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 1
 	if gap < 1 {
@@ -56,17 +57,24 @@ func (m Model) viewBody() string {
 	if m.showHelp {
 		return m.viewHelp()
 	}
-	bodyH := m.height - 4 // tabs + footer + borders share the rest
+	bodyH := m.height - 2 // tab bar + footer
 	listW := m.width * 2 / 5
-	detailW := m.width - listW - 4
+	detailW := m.width - listW
 
-	list := m.viewList(listW-2, bodyH-2)
-	detail := m.viewDetail(detailW, bodyH-2)
+	rows := m.visibleRows()
+	pos := ""
+	if len(rows) > 0 {
+		pos = fmt.Sprintf("%d/%d", min(m.cursor[m.active], len(rows)-1)+1, len(rows))
+	}
+	listTitle := tabNames[m.active]
+	if m.query != "" {
+		listTitle += fmt.Sprintf(" /%s", m.query)
+	}
 
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		sPaneBorderFocus.Width(listW).Height(bodyH-2).Render(list),
-		sPaneBorder.Width(detailW+2).Height(bodyH-2).Render(detail),
-	)
+	list := panel(listTitle, pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true)
+	detail := panel("Preview", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)
+
+	return lipgloss.JoinHorizontal(lipgloss.Top, list, detail)
 }
 
 func (m Model) viewList(w, h int) string {
@@ -75,33 +83,51 @@ func (m Model) viewList(w, h int) string {
 		if m.loading {
 			return sDim.Render("running fallow…")
 		}
-		return sDim.Render("no findings ✓")
+		if m.query != "" {
+			return sDim.Render("no matches")
+		}
+		return sGood.Render("✓ no findings")
 	}
 	cur := min(m.cursor[m.active], len(rows)-1)
-	start := min(m.offset[m.active], max(0, len(rows)-h))
-	end := min(len(rows), start+h)
+	perRow := 2
+	visible := max(1, h/perRow)
+	start := min(m.offset[m.active], max(0, len(rows)-visible))
+	if cur < start {
+		start = cur
+	}
+	if cur >= start+visible {
+		start = cur - visible + 1
+	}
+	end := min(len(rows), start+visible)
 
 	var b strings.Builder
 	for i := start; i < end; i++ {
 		r := rows[i]
-		title := truncate(r.title, w)
-		sub := truncate("  "+r.sub, w)
+		dot := severityStyle(severityOf(r.sub)).Render("●")
+		title := truncate(r.title, w-2)
+		sub := truncate(r.sub, w-4)
 		if i == cur {
-			b.WriteString(sSelected.Width(w).Render(title))
+			b.WriteString(sSelected.Width(w).Render("▌" + dot + " " + title))
 		} else {
-			b.WriteString(sTitle.Render(title))
+			b.WriteString(" " + dot + " " + sTitle.Render(title))
 		}
 		b.WriteString("\n")
-		b.WriteString(sDim.Render(sub))
+		b.WriteString(sDim.Render("    " + sub))
 		if i < end-1 {
 			b.WriteString("\n")
 		}
-		// two lines per row: shrink window accordingly
-		if (i-start+1)*2 >= h-1 {
-			break
-		}
 	}
 	return b.String()
+}
+
+// severityOf sniffs a severity word out of the row annotation for the dot color.
+func severityOf(sub string) string {
+	for _, sev := range []string{"critical", "high", "severe", "moderate", "medium"} {
+		if strings.Contains(sub, sev) {
+			return sev
+		}
+	}
+	return ""
 }
 
 func (m Model) viewDetail(w, h int) string {
@@ -117,8 +143,16 @@ func (m Model) viewDetail(w, h int) string {
 	b.WriteString("\n")
 	b.WriteString(sDim.Render(truncate(sel.sub, w)))
 	b.WriteString("\n\n")
-	b.WriteString(m.preview(sel, w, h-4))
+	b.WriteString(m.preview(sel, w, h-3))
 	return b.String()
+}
+
+func (m Model) previewFooter() string {
+	sel := m.selected()
+	if sel == nil || sel.path == "" {
+		return ""
+	}
+	return filepath.Base(sel.path)
 }
 
 func (m Model) preview(sel *row, w, h int) string {
@@ -129,21 +163,27 @@ func (m Model) preview(sel *row, w, h int) string {
 	if err != nil {
 		return sFaint.Render("cannot read " + filepath.Base(sel.path))
 	}
-	lines := strings.Split(string(data), "\n")
+	src := strings.ReplaceAll(string(data), "\t", "    ")
+	styled := highlightLines(sel.path, src)
+	plain := strings.Split(src, "\n")
+
 	center := max(sel.line, 1)
 	ctx := min(previewContext, max(1, h/2))
 	start := max(1, center-ctx)
-	end := min(len(lines), center+ctx)
+	end := min(len(plain), center+ctx)
 
 	var b strings.Builder
 	for n := start; n <= end; n++ {
-		num := fmt.Sprintf("%4d ", n)
-		text := truncate(strings.ReplaceAll(lines[n-1], "\t", "    "), w-6)
+		text := styled[n-1]
+		if lipgloss.Width(text) > w-7 {
+			text = truncate(plain[n-1], w-7) // drop ANSI rather than slice mid-escape
+		}
 		if n == center {
-			b.WriteString(sHitLine.Render("▌" + num + text))
+			b.WriteString(sHitLine.Render(fmt.Sprintf("▌%4d ", n)))
+			b.WriteString(sHitLine.Render(truncate(plain[n-1], w-7)))
 		} else {
-			b.WriteString(sFaint.Render(" " + num))
-			b.WriteString(lipgloss.NewStyle().Foreground(cText).Render(text))
+			b.WriteString(sFaint.Render(fmt.Sprintf(" %4d ", n)))
+			b.WriteString(text)
 		}
 		if n < end {
 			b.WriteString("\n")
@@ -154,13 +194,10 @@ func (m Model) preview(sel *row, w, h int) string {
 
 func (m Model) viewFooter() string {
 	if m.filtering {
-		return sAccent.Render("/") + sTitle.Render(m.query) + sDim.Render("▌  (enter keep · esc clear)")
+		return sAccent.Render(" /") + sTitle.Render(m.query) + sDim.Render("▌  enter keep · esc clear")
 	}
+	keys := sKeyBar.Render(" 1-3 tabs · j/k move · enter open · / filter · r refresh · ? help · q quit")
 	status := m.status
-	if m.query != "" {
-		status = fmt.Sprintf("filter: %q  ", m.query) + status
-	}
-	keys := sKeyBar.Render("q quit · tab switch · j/k move · enter open · / filter · r refresh · ? help")
 	gap := m.width - lipgloss.Width(keys) - lipgloss.Width(status) - 1
 	if gap < 1 {
 		gap = 1
@@ -181,7 +218,7 @@ func (m Model) viewHelp() string {
   ?              toggle this help
   q              quit
 `
-	return lipgloss.NewStyle().Padding(1, 2).Render(sTitle.Render(help))
+	return panel("Help", "", sTitle.Render(help), m.width, m.height-2, true)
 }
 
 func truncate(s string, w int) string {

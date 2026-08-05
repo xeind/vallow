@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/xeind/vallow/internal/fallow"
 )
@@ -51,6 +52,18 @@ func TestViewRendersTabsAndFindings(t *testing.T) {
 	out = m.View()
 	if !strings.Contains(out, "complexity") {
 		t.Errorf("health tab missing complexity rows")
+	}
+
+	// every frame line must be the same width — misaligned borders break panels
+	for name, mm := range map[string]tea.Model{"health": m, "dead": press(m, "1"), "dupes": press(m, "2")} {
+		frame := mm.View()
+		lines := strings.Split(frame, "\n")
+		w := lipgloss.Width(lines[1])
+		for i, l := range lines[1 : len(lines)-1] {
+			if lw := lipgloss.Width(l); lw != w {
+				t.Fatalf("%s tab: line %d width %d != %d:\n%q", name, i+1, lw, w, l)
+			}
+		}
 	}
 
 	// navigation must not panic on empty filter results
