@@ -2,25 +2,32 @@ package ui
 
 import "github.com/charmbracelet/lipgloss"
 
-// One palette, used by both the UI chrome and the chroma code style
-// (highlight.go) so the whole app reads as a single theme.
+// GitHub Dark (default) palette — UI chrome and the chroma code style
+// (highlight.go) both draw from these constants.
 const (
-	hexAccent  = "#FF5F1F" // focus, cursor, active tab, keywords
-	hexPrimary = "#4E78C4" // group headers, structure, numbers/constants
-	hexOnAcc   = "#14100C" // text on accent bg
-	hexText    = "#D8D8D8"
-	hexDim     = "#6B6B6B"
-	hexFaint   = "#3A3A3A"
-	hexSurface = "#23272F" // raised rows, tables
-	hexGood    = "#7FB069" // success, strings
-	hexWarn    = "#E6B450" // warnings, types/attributes
-	hexBad     = "#E05252"
+	hexAccent  = "#58a6ff" // focus, headers, active borders
+	hexSel     = "#1f6feb" // selection background
+	hexOnSel   = "#ffffff"
+	hexText    = "#e6edf3"
+	hexDim     = "#8b949e"
+	hexFaint   = "#30363d"
+	hexSurface = "#161b22" // raised rows, tables
+	hexGood    = "#3fb950"
+	hexWarn    = "#d29922"
+	hexBad     = "#f85149"
+
+	// syntax (GitHub Dark scale)
+	hexKeyword = "#ff7b72"
+	hexString  = "#a5d6ff"
+	hexFunc    = "#d2a8ff"
+	hexTag     = "#7ee787"
+	hexConst   = "#79c0ff"
 )
 
 var (
 	cAccent  = lipgloss.Color(hexAccent)
-	cPrimary = lipgloss.Color(hexPrimary)
-	cOnAcc   = lipgloss.Color(hexOnAcc)
+	cSel     = lipgloss.Color(hexSel)
+	cOnSel   = lipgloss.Color(hexOnSel)
 	cText    = lipgloss.Color(hexText)
 	cDim     = lipgloss.Color(hexDim)
 	cFaint   = lipgloss.Color(hexFaint)
@@ -30,11 +37,11 @@ var (
 	cBad     = lipgloss.Color(hexBad)
 
 	sTabActive = lipgloss.NewStyle().Bold(true).
-			Foreground(cOnAcc).Background(cAccent).Padding(0, 1)
+			Foreground(cOnSel).Background(cSel).Padding(0, 1)
 	sTab = lipgloss.NewStyle().Foreground(cDim).Padding(0, 1)
 
 	sTitle  = lipgloss.NewStyle().Foreground(cText)
-	sHeader = lipgloss.NewStyle().Bold(true).Foreground(cPrimary)
+	sHeader = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
 	sDim    = lipgloss.NewStyle().Foreground(cDim)
 	sFaint  = lipgloss.NewStyle().Foreground(cFaint)
 	sAccent = lipgloss.NewStyle().Foreground(cAccent)
@@ -42,9 +49,9 @@ var (
 	sWarn   = lipgloss.NewStyle().Foreground(cWarn)
 	sBad    = lipgloss.NewStyle().Foreground(cBad)
 
-	// cursor row: solid accent, dark text — unmissable
+	// cursor row: GitHub selection blue, white text
 	sSelected = lipgloss.NewStyle().Bold(true).
-			Foreground(cOnAcc).Background(cAccent)
+			Foreground(cOnSel).Background(cSel)
 	sSelectedHdr = lipgloss.NewStyle().Bold(true).
 			Foreground(cText).Background(cSurface)
 
@@ -66,8 +73,6 @@ func severityStyle(sev string) lipgloss.Style {
 		return sBad
 	case "moderate", "medium", "cyclomatic", "cognitive":
 		return sWarn
-	case "":
-		return sDim
 	default:
 		return sDim
 	}
