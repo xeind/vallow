@@ -4,16 +4,73 @@ Lazygit-style TUI for [fallow](https://docs.fallow.tools) findings — dead code
 duplicates, and health for JS/TS projects. Successor to
 [vallow.nvim](https://github.com/xeind/vallow.nvim), no Neovim required.
 
-## Run
+Three stacked area panels (Dead Code / Dupes / Health) on the left, detail with
+stats and a syntax-highlighted code preview on the right. Open a finding in
+your `$EDITOR`, fix it, and vallow re-runs fallow when you return.
+
+## Requirements
+
+- Go 1.22+ (to build)
+- The [fallow](https://docs.fallow.tools) CLI v3 on your PATH:
+
+  ```sh
+  npm install -g fallow     # or: cargo install fallow
+  ```
+
+- A JS/TS project with a `package.json` to analyze
+
+## Install
+
+```sh
+git clone https://github.com/xeind/vallow && cd vallow
+go install .
+```
+
+`go install` places the binary in `$GOPATH/bin` (default `~/go/bin`). Make
+sure that directory is on your PATH, or point the install somewhere that is:
+
+```sh
+GOBIN=~/.local/bin go install .
+```
+
+Verify: `vallow -h`.
+
+## Usage
 
 ```sh
 cd your-ts-project
-vallow                 # runs fallow, opens the TUI
-vallow --root ~/dev/app
+vallow                    # runs fallow, opens the TUI
+vallow --root ~/dev/app   # analyze another directory
 vallow --input report.json   # view a saved `fallow --format json` report
 ```
 
-Extra args after the flags pass through to fallow: `vallow --root . -- --production`.
+Extra args after `--` pass through to fallow:
+
+```sh
+vallow -- --production               # exclude test/dev files
+vallow -- --changed-since main       # only findings your branch introduced
+```
+
+On quit, vallow prints how many findings you fixed that session.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `1` `2` `3`, `tab`/`shift+tab` | focus panel (Dead Code / Dupes / Health) |
+| `h`/`l`, `←`/`→` | previous/next group (`K`/`J` do the same) |
+| `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move findings |
+| `enter` | open finding in `$EDITOR` at line (on a dupe: drill into locations) |
+| `L` / `H` | enter / leave a clone's locations |
+| `[` / `]` | scroll the code preview |
+| `y` | copy `path:line` to clipboard |
+| `/` | filter the focused panel's findings, `esc` clears |
+| `r` | re-run fallow |
+| `?` | help |
+| `q`, `ctrl+c` | quit |
+
+Closing a terminal editor (vim/nvim/helix) auto re-runs fallow to verify your
+fix; the status bar shows the delta (`refreshed in 340ms · 3 fixed 🎉`).
 
 ## Themes
 
@@ -30,48 +87,33 @@ soft background shades). Fixed themes live in `internal/ui/theme.go` — one
 struct of hex values covering UI chrome and syntax highlighting; add a theme
 by adding an entry to the map.
 
-## Keys
+## Optional: tmux popup
 
-| Key | Action |
-|---|---|
-| `1` `2` `3`, `tab`/`shift+tab` | focus panel (Dead Code / Dupes / Health) |
-| `h`/`l`, `←`/`→` | previous/next group (`K`/`J` do the same) |
-| `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move findings |
-| `enter` | open finding in `$EDITOR` at line (on a dupe: drill into locations) |
-| `L` / `H` | enter / leave a clone's locations |
-| `[` / `]` | scroll the code preview |
-| `y` | copy `path:line` to clipboard |
-| `/` | filter findings in the active group, `esc` clears |
-| `r` | re-run fallow |
-| `?` | help |
-| `q`, `ctrl+c` | quit |
-
-## Build
-
-```sh
-go build -o vallow .     # local binary
-go install .             # installs to ~/go/bin — add it to PATH for tmux
-```
-
-Requires the `fallow` CLI (v3) on PATH: `npm i -g fallow`.
-
-## Git hooks
-
-Hooks live in `.githooks/` (enabled via `git config core.hooksPath .githooks`,
-already set locally; re-run after a fresh clone):
-
-- **pre-commit** — `gofmt -w` on staged Go files, auto re-staged
-- **pre-push** — fails on unformatted files, `go vet`, or failing tests
-
-## tmux popup
-
-Same pattern as the lazygit binding in `~/.config/tmux/tmux.conf`
-(`prefix + g`). Add `prefix + F` for vallow:
+Open vallow in a floating popup over any project, lazygit-style. Add to your
+tmux config (`~/.config/tmux/tmux.conf`):
 
 ```tmux
 # Display vallow
-bind -r F display-popup -d '#{pane_current_path}' -w90% -h90% -E vallow
+bind -r F display-popup -d '#{pane_current_path}' -w80% -h80% -E vallow
 ```
 
-Reload with `tmux source ~/.config/tmux/tmux.conf`. The popup runs vallow
-against the pane's current directory, so open it from inside the project.
+Reload with `tmux source ~/.config/tmux/tmux.conf`, then `prefix + F` inside
+any project pane. The popup runs vallow against that pane's directory and
+closes when you quit.
+
+If the popup reports `command not found`, tmux's shell is missing your Go bin
+directory — use the absolute path in the binding, e.g.
+`-E ~/go/bin/vallow`.
+
+## Development
+
+```sh
+go build -o vallow .   # local binary
+go test ./...
+```
+
+Git hooks live in `.githooks/` (enable once per clone with
+`git config core.hooksPath .githooks`):
+
+- **pre-commit** — `gofmt -w` on staged Go files, auto re-staged
+- **pre-push** — fails on unformatted files, `go vet`, or failing tests
