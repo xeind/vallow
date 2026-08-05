@@ -91,6 +91,18 @@ func TestViewRendersPanesAndFindings(t *testing.T) {
 		t.Error("esc should exit drill-in")
 	}
 
+	// refresh must keep the user's position (clamped), not reset to top
+	mm := m.(Model)
+	mm.active = tabHealth
+	mm.gcursor[tabHealth] = 1
+	mm.cursor[tabHealth] = 1
+	upd, _ := mm.Update(refreshedMsg{report: loadFixture(t)})
+	mm = upd.(Model)
+	if mm.gcursor[tabHealth] != 1 || mm.cursor[tabHealth] != 1 {
+		t.Errorf("refresh reset position: gcursor=%d cursor=%d",
+			mm.gcursor[tabHealth], mm.cursor[tabHealth])
+	}
+
 	// navigation must not panic on empty filter results
 	m = press(m, "/")
 	m = press(m, "zzzznothing")

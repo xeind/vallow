@@ -50,7 +50,12 @@ type refreshedMsg struct {
 	err    error
 }
 
-type editorDoneMsg struct{ err error }
+// editorDoneMsg: verify=true means a terminal editor session ended (the user
+// may have fixed something) — worth re-running fallow automatically.
+type editorDoneMsg struct {
+	err    error
+	verify bool
+}
 
 type Model struct {
 	root      string
@@ -109,14 +114,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.err.Error()
 			return m, nil
 		}
+		before := m.totalFindings()
 		m.report = msg.report
-		m.status = fmt.Sprintf("refreshed in %dms", msg.report.ElapsedMs)
 		m.rebuildGroups()
+		m.status = fmt.Sprintf("refreshed in %dms%s",
+			msg.report.ElapsedMs, deltaNote(before, m.totalFindings()))
 		return m, nil
 
 	case editorDoneMsg:
 		if msg.err != nil {
 			m.status = "editor: " + msg.err.Error()
+			return m, nil
+		}
+		if msg.verify && !m.loading {
+			// the user just left their editor — re-verify their fix
+			return m, m.refresh()
 		}
 		return m, nil
 
@@ -333,13 +345,37 @@ func (m *Model) openEditor() tea.Cmd {
 		return execAsync(editor, "-g", fmt.Sprintf("%s:%d", sel.path, sel.line))
 	default:
 		c := exec.Command(editor, fmt.Sprintf("+%d", max(sel.line, 1)), sel.path)
-		return tea.ExecProcess(c, func(err error) tea.Msg { return editorDoneMsg{err: err} })
+		return tea.ExecProcess(c, func(err error) tea.Msg {
+			return editorDoneMsg{err: err, verify: true}
+		})
 	}
 }
 
 func execAsync(name string, args ...string) tea.Cmd {
 	return func() tea.Msg {
 		return editorDoneMsg{err: exec.Command(name, args...).Start()}
+	}
+}
+
+func (m Model) totalFindings() int {
+	total := 0
+	for i := range m.groups {
+		for _, g := range m.groups[i] {
+			total += len(g.children)
+		}
+	}
+	return total
+}
+
+// deltaNote turns a findings-count change into progress feedback.
+func deltaNote(before, after int) string {
+	switch {
+	case before == 0 || before == after:
+		return ""
+	case after < before:
+		return fmt.Sprintf(" · %d fixed 🎉", before-after)
+	default:
+		return fmt.Sprintf(" · %d new", after-before)
 	}
 }
 
@@ -506,10 +542,21 @@ func (m *Model) rebuildGroups() {
 
 	m.drillRows = nil
 	m.drillTitle = ""
+	// keep the user's place across refreshes — losing your spot after a fix
+	// punishes the core workflow. Just clamp to the new bounds.
 	for i := range m.cursor {
-		m.gcursor[i] = 0
-		m.cursor[i] = 0
-		m.offset[i] = 0
+		nGroups := len(m.groups[i])
+		if m.gcursor[i] >= nGroups {
+			m.gcursor[i] = max(0, nGroups-1)
+		}
+		nRows := 0
+		if nGroups > 0 {
+			nRows = len(m.groups[i][m.gcursor[i]].children)
+		}
+		if m.cursor[i] >= nRows {
+			m.cursor[i] = max(0, nRows-1)
+		}
+		m.offset[i] = min(m.offset[i], m.cursor[i])
 	}
 }
 
