@@ -95,17 +95,18 @@ func (m Model) viewBody() string {
 	listW := max(m.width*30/100, min(m.width*40/100, 46))
 	detailW := m.width - listW
 
-	// focused panel gets the lion's share; the others still show content
-	otherH := max(4, bodyH/4)
-	focusedH := bodyH - 2*otherH
+	// equal thirds, independent of focus — panels never resize on switch,
+	// they just scroll. Remainder rows go to the first panels.
+	h := bodyH / int(tabCount)
+	rem := bodyH % int(tabCount)
 
 	var stack []string
 	for i := tab(0); i < tabCount; i++ {
-		h := otherH
-		if i == m.active {
-			h = focusedH
+		hi := h
+		if int(i) < rem {
+			hi++
 		}
-		stack = append(stack, m.areaPanel(i, listW, h))
+		stack = append(stack, m.areaPanel(i, listW, hi))
 	}
 	left := lipgloss.JoinVertical(lipgloss.Left, stack...)
 	detail := panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)

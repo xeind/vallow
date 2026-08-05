@@ -330,7 +330,8 @@ func (m *Model) clampCursor() {
 }
 
 func (m Model) pageSize() int {
-	return max(1, m.height-4)
+	// visible rows in one stacked panel: a third of the body minus chrome
+	return max(1, (m.height-1)/3-3)
 }
 
 // enterDrill descends into the selected row's locations, if it has any.
