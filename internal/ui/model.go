@@ -81,13 +81,30 @@ type Model struct {
 	drillTitle string
 	drillPrev  int // findings cursor to restore on esc
 
+	previewOff int // preview scroll offset in lines, reset on any move
+	startTotal int // findings at session start, for the quit scorecard
+
 	width, height int
 }
 
 func New(root, cmd string, extraArgs []string, report *fallow.Report) Model {
 	m := Model{root: root, cmd: cmd, extraArgs: extraArgs, report: report}
 	m.rebuildGroups()
+	m.startTotal = m.totalFindings()
 	return m
+}
+
+// SessionSummary is printed after the program exits — end on the reward.
+func (m Model) SessionSummary() string {
+	fixed := m.startTotal - m.totalFindings()
+	if fixed <= 0 {
+		return ""
+	}
+	plural := "findings"
+	if fixed == 1 {
+		plural = "finding"
+	}
+	return fmt.Sprintf("vallow: %d %s fixed this session 🎉\n", fixed, plural)
 }
 
 func (m Model) Init() tea.Cmd { return nil }
@@ -166,6 +183,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.move(1)
 		case "k", "up":
 			m.move(-1)
+		case "]":
+			m.previewOff += previewStep
+		case "[":
+			m.previewOff -= previewStep
+		case "y":
+			return m, m.yankPath()
 		case "ctrl+d":
 			m.move(m.pageSize() / 2)
 		case "ctrl+u":
@@ -205,6 +228,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) moveGroup(delta int) {
+	m.previewOff = 0
 	n := len(m.groups[m.active])
 	if n == 0 {
 		return
@@ -251,7 +275,30 @@ func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+const previewStep = 8 // lines per preview scroll ([ / ])
+
+// yankPath copies the selected finding's path:line to the clipboard.
+func (m *Model) yankPath() tea.Cmd {
+	sel := m.selected()
+	if sel == nil || sel.path == "" {
+		return nil
+	}
+	ref := relPath(m.root, sel.path)
+	if sel.line > 0 {
+		ref = fmt.Sprintf("%s:%d", ref, sel.line)
+	}
+	c := exec.Command("pbcopy")
+	c.Stdin = strings.NewReader(ref)
+	if err := c.Run(); err != nil {
+		m.status = "copy failed: " + err.Error()
+	} else {
+		m.status = "copied " + ref
+	}
+	return nil
+}
+
 func (m *Model) move(delta int) {
+	m.previewOff = 0
 	rows := m.visibleRows()
 	if len(rows) == 0 {
 		return

@@ -144,7 +144,7 @@ func (m Model) viewBody() string {
 
 	return lipgloss.JoinHorizontal(lipgloss.Top,
 		panel(listTitle, "j/k · ↵ open", pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true),
-		panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
+		panel("Detail", "[ · ] scroll · y copy", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
 	)
 }
 
@@ -352,7 +352,14 @@ func (m Model) preview(sel *row, w, h int) string {
 	styled := highlightLines(sel.path, src)
 	plain := strings.Split(src, "\n")
 
-	center := max(sel.line, 1)
+	hit := max(sel.line, 1)
+	center := hit + m.previewOff
+	if center < 1 {
+		center = 1
+	}
+	if center > len(plain) {
+		center = len(plain)
+	}
 	ctx := min(previewContext, max(1, (h-1)/2))
 	start := max(1, center-ctx)
 	end := min(len(plain), center+ctx)
@@ -363,7 +370,7 @@ func (m Model) preview(sel *row, w, h int) string {
 		if lipgloss.Width(text) > w-7 {
 			text = truncate(plain[n-1], w-7) // drop ANSI rather than slice mid-escape
 		}
-		if n == center {
+		if n == hit {
 			b.WriteString(sHitLine.Render(fmt.Sprintf("▌%4d ", n)))
 			b.WriteString(sHitLine.Render(truncate(plain[n-1], w-7)))
 		} else {
@@ -400,6 +407,8 @@ func (m Model) viewHelp() string {
   h / l, ←/→      previous / next group (J/K also work)
   j/k, ↑/↓        move findings    ctrl+d/u  half page    g/G  top/bottom
   enter           open finding in $EDITOR at line
+  [ / ]           scroll the code preview
+  y               copy path:line to clipboard
   /               filter findings in the active group    esc  clear
   r               re-run fallow
   ?               toggle this help

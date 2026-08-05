@@ -48,8 +48,12 @@ func main() {
 	}
 
 	m := ui.New(*root, *cmd, flag.Args(), report)
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "vallow:", err)
 		os.Exit(1)
+	}
+	if fm, ok := final.(ui.Model); ok {
+		fmt.Print(fm.SessionSummary())
 	}
 }
