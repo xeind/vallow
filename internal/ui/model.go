@@ -576,7 +576,7 @@ func (m *Model) rebuildGroups() {
 		}
 		m.groups[tabDupes][idx].children = append(m.groups[tabDupes][idx].children, row{
 			title: name,
-			note:  fmt.Sprintf("×%d · %dL", len(c.Instances), c.NumLines()),
+			note:  fmt.Sprintf("×%d · %d lines", len(c.Instances), c.NumLines()),
 			path:  m.abs(firstPath), line: firstLine, severity: c.Severity,
 			stats: statsFor(stats),
 			locs:  locs,
