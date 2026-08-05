@@ -90,7 +90,7 @@ var themes = map[string]Theme{
 	},
 }
 
-const defaultTheme = "auto"
+const defaultTheme = "nightingale"
 
 // ThemeNames lists available themes, sorted.
 func ThemeNames() []string {

@@ -18,16 +18,17 @@ Extra args after the flags pass through to fallow: `vallow --root . -- --product
 ## Themes
 
 ```sh
-vallow                        # default: auto — adapts to your terminal palette
-vallow --theme nightingale    # palette from nightingale.nvim
+vallow                        # default: nightingale (palette from nightingale.nvim)
 vallow --theme github-dark
-export VALLOW_THEME=nightingale   # or set a default
+vallow --theme auto           # adapt to the terminal's own ANSI palette
+export VALLOW_THEME=github-dark   # or set a default
 ```
 
-`auto` uses the terminal's own ANSI colors (UI and syntax), so vallow matches
-whatever theme your shell runs. Fixed themes live in `internal/ui/theme.go` —
-one struct of hex values covering UI chrome and syntax highlighting; add a
-theme by adding an entry to the map.
+`auto` uses the terminal's own ANSI colors (UI and syntax) so vallow matches
+whatever theme your shell runs — at the cost of surface depth (ANSI has no
+soft background shades). Fixed themes live in `internal/ui/theme.go` — one
+struct of hex values covering UI chrome and syntax highlighting; add a theme
+by adding an entry to the map.
 
 ## Keys
 
