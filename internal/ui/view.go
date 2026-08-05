@@ -82,95 +82,88 @@ func (m Model) healthBadge() string {
 	return style.Render(fmt.Sprintf("● %d %s", s.Score, s.Grade))
 }
 
-// collapsedBar is a one-line stand-in for an unfocused area panel:
-// ─ 2 Dupes ──────────────── 247 ─
-func (m Model) collapsedBar(i tab, w int) string {
-	total := 0
-	for _, g := range m.groups[i] {
-		total += len(g.children)
-	}
-	label := fmt.Sprintf("%d %s", i+1, tabNames[i])
-	right := fmt.Sprintf("%d", total)
-	if i == tabHealth {
-		if badge := m.healthBadge(); badge != "" {
-			right = badge
-		}
-	}
-	fill := w - lipgloss.Width(label) - lipgloss.Width(right) - 6
-	if fill < 1 {
-		fill = 1
-	}
-	return sFaint.Render("─ ") + sDim.Render(label) + " " +
-		sFaint.Render(strings.Repeat("─", fill)) + " " + right + sFaint.Render(" ─")
-}
-
-// viewBody stacks the three area panels lazygit-style: the active area is a
-// full panel, the others collapse to one-line bars. Detail sits right.
+// viewBody lays out the app like lazygit: three area panels stacked on the
+// left, all showing content, the focused one enlarged; Detail is the big
+// main panel on the right.
 func (m Model) viewBody() string {
 	if m.showHelp {
 		return m.viewHelp()
 	}
 	bodyH := m.height - 1 // footer
-	expandedH := bodyH - (int(tabCount) - 1)
 
-	// size the findings column to its content: widest row wins, clamped to
-	// 30%..50% of the terminal. Detail takes the rest.
-	need := 0
-	for _, r := range m.visibleRows() {
-		w := 5 + lipgloss.Width(r.title) + 2 + lipgloss.Width(r.note) + 3
-		need = max(need, w)
-	}
-	listW := max(m.width*30/100, min(need, m.width*50/100))
+	// lazygit proportions: side column ~1/3, main panel the rest
+	listW := max(m.width*30/100, min(m.width*40/100, 46))
 	detailW := m.width - listW
 
-	rows := m.visibleRows()
-	pos := ""
-	if len(rows) > 0 {
-		pos = fmt.Sprintf("%d/%d", min(m.cursor[m.active], len(rows)-1)+1, len(rows))
-	}
-	title := fmt.Sprintf("%d %s", m.active+1, tabNames[m.active])
-	if m.drillTitle != "" {
-		title += " ▸ " + m.drillTitle
-	}
-	if m.query != "" {
-		title += fmt.Sprintf(" /%s", m.query)
-	}
-	hint := ""
-	if m.active == tabHealth {
-		if badge := m.healthBadge(); badge != "" {
-			hint = badge
-		}
-	}
-
-	content := m.groupChips(listW-2) + "\n" + m.viewList(listW-2, expandedH-3)
-	expanded := panel(title, hint, pos, content, listW, expandedH, true)
+	// focused panel gets the lion's share; the others still show content
+	otherH := max(4, bodyH/4)
+	focusedH := bodyH - 2*otherH
 
 	var stack []string
 	for i := tab(0); i < tabCount; i++ {
+		h := otherH
 		if i == m.active {
-			stack = append(stack, expanded)
-		} else {
-			stack = append(stack, m.collapsedBar(i, listW))
+			h = focusedH
 		}
+		stack = append(stack, m.areaPanel(i, listW, h))
 	}
 	left := lipgloss.JoinVertical(lipgloss.Left, stack...)
 	detail := panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, detail)
 }
 
-func (m Model) viewList(w, h int) string {
-	rows := m.visibleRows()
+// areaPanel renders one stacked side panel. The focused one carries the
+// group chips and the cursor; unfocused ones still show their content.
+func (m Model) areaPanel(i tab, w, h int) string {
+	focused := i == m.active
+	total := 0
+	for _, g := range m.groups[i] {
+		total += len(g.children)
+	}
+
+	title := fmt.Sprintf("%d─%s", i+1, tabNames[i])
+	if focused && m.drillTitle != "" {
+		title += " ▸ " + m.drillTitle
+	}
+	if focused && m.query != "" {
+		title += fmt.Sprintf(" /%s", m.query)
+	}
+	hint := fmt.Sprintf("%d", total)
+	if i == tabHealth {
+		if badge := m.healthBadge(); badge != "" {
+			hint = badge
+		}
+	}
+
+	pos := ""
+	rows := m.visibleRowsFor(i)
+	if focused && len(rows) > 0 {
+		pos = fmt.Sprintf("%d of %d", min(m.cursor[i], len(rows)-1)+1, len(rows))
+	}
+
+	var content string
+	if focused {
+		content = m.groupChips(w-2) + "\n" + m.viewListFor(i, w-2, h-3)
+	} else {
+		content = m.viewListFor(i, w-2, h-2)
+	}
+	return panel(title, hint, pos, content, w, h, focused)
+}
+
+func (m Model) viewListFor(t tab, w, h int) string {
+	rows := m.visibleRowsFor(t)
+	focused := t == m.active
 	if len(rows) == 0 {
 		if m.loading {
 			return sDim.Render("running fallow…")
 		}
-		if m.query != "" {
+		if focused && m.query != "" {
 			return sDim.Render("no matches")
 		}
 		return sGood.Render("✓ no findings")
 	}
-	cur := min(m.cursor[m.active], len(rows)-1)
-	start := min(m.offset[m.active], max(0, len(rows)-h))
+	cur := min(m.cursor[t], len(rows)-1)
+	start := min(m.offset[t], max(0, len(rows)-h))
 	if cur < start {
 		start = cur
 	}
@@ -198,7 +191,7 @@ func (m Model) viewList(w, h int) string {
 
 	var b strings.Builder
 	for i := start; i < end; i++ {
-		b.WriteString(m.renderRow(rows[i], i == cur, w, noteW, maxScore))
+		b.WriteString(m.renderRow(rows[i], i == cur, focused, w, noteW, maxScore))
 		if i < end-1 {
 			b.WriteString("\n")
 		}
@@ -206,7 +199,7 @@ func (m Model) viewList(w, h int) string {
 	return b.String()
 }
 
-func (m Model) renderRow(r row, selected bool, w, noteW int, maxScore float64) string {
+func (m Model) renderRow(r row, selected, focused bool, w, noteW int, maxScore float64) string {
 	note := truncate(r.note, noteW)
 	note = strings.Repeat(" ", noteW-lipgloss.Width(note)) + note // right-align in column
 	avail := w - 5 - noteW - 2
@@ -221,13 +214,22 @@ func (m Model) renderRow(r row, selected bool, w, noteW int, maxScore float64) s
 		dot = severityStyle(r.severity).Render("●")
 	}
 	if selected {
-		if dot != " " {
-			dot = severityStyle(r.severity).Background(cSel).Render("●")
-		} else {
-			dot = sSelected.Render(" ")
+		// lazygit shows every panel's selection; only the focused one glows
+		sel := sSelected
+		if !focused {
+			sel = sSelectedHdr
 		}
-		return sSelected.Render("   ") + dot +
-			sSelected.Width(w-4).Render(" "+title+strings.Repeat(" ", gap)+note)
+		bg := cSel
+		if !focused {
+			bg = cSurface
+		}
+		if dot != " " {
+			dot = severityStyle(r.severity).Background(bg).Render("●")
+		} else {
+			dot = sel.Render(" ")
+		}
+		return sel.Render("   ") + dot +
+			sel.Width(w-4).Render(" "+title+strings.Repeat(" ", gap)+note)
 	}
 	return "   " + dot + " " + sTitle.Render(title) +
 		strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)

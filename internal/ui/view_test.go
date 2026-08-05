@@ -129,7 +129,7 @@ func TestNoteColumnAligned(t *testing.T) {
 	// every non-selected row must render to the exact pane width, so the
 	// right-aligned notes land in one column
 	for _, r := range rows {
-		got := lipgloss.Width(m.renderRow(r, false, w, noteW, 100))
+		got := lipgloss.Width(m.renderRow(r, false, true, w, noteW, 100))
 		if got != w {
 			t.Fatalf("row width %d != %d for %q", got, w, r.title)
 		}

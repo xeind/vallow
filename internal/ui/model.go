@@ -359,15 +359,23 @@ func (m *Model) exitDrill() {
 // visibleRows returns the drill-in rows if descended, else the active
 // group's findings, filtered.
 func (m Model) visibleRows() []row {
-	rows := m.drillRows
-	if rows == nil {
-		g := m.activeGroup()
-		if g == nil {
+	return m.visibleRowsFor(m.active)
+}
+
+// visibleRowsFor returns tab t's current rows. Drill-in and filter only
+// apply to the active tab.
+func (m Model) visibleRowsFor(t tab) []row {
+	var rows []row
+	if t == m.active && m.drillRows != nil {
+		rows = m.drillRows
+	} else {
+		gs := m.groups[t]
+		if len(gs) == 0 {
 			return nil
 		}
-		rows = g.children
+		rows = gs[min(m.gcursor[t], len(gs)-1)].children
 	}
-	if m.query == "" {
+	if t != m.active || m.query == "" {
 		return rows
 	}
 	q := strings.ToLower(m.query)
