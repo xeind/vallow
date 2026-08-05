@@ -20,7 +20,13 @@ func (m Model) hints() []hint {
 	}
 	common := []hint{{"tab", "switch"}, {"h/l", "group"}, {"j/k", "move"},
 		{"/", "filter"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"}}
+	if m.drillRows != nil {
+		return append([]hint{{"↵", "open"}, {"esc", "back"}}, common...)
+	}
 	if sel := m.selected(); sel != nil {
+		if len(sel.locs) > 0 {
+			return append([]hint{{"↵", "locations"}}, common...)
+		}
 		return append([]hint{{"↵", "open"}}, common...)
 	}
 	return common

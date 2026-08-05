@@ -135,6 +135,9 @@ func (m Model) viewBody() string {
 	if g := m.activeGroup(); g != nil {
 		listTitle = g.title
 	}
+	if m.drillTitle != "" {
+		listTitle += " ▸ " + m.drillTitle
+	}
 	if m.query != "" {
 		listTitle += fmt.Sprintf(" /%s", m.query)
 	}
@@ -227,7 +230,8 @@ func groupSeverityStyle(g group) lipgloss.Style {
 	case 1:
 		return sWarn
 	default:
-		return sGood
+		// dim, not green: a group of findings is never "healthy"
+		return sDim
 	}
 }
 
@@ -311,7 +315,8 @@ func statValueStyle(key, val string) lipgloss.Style {
 	}
 }
 
-// tierStyle colors a numeric string: ok below warn, warn below bad, bad above.
+// tierStyle colors a numeric string: neutral below warn, warn, bad above.
+// No green — "under threshold" is not an achievement.
 func tierStyle(val string, warn, bad float64) lipgloss.Style {
 	v, err := strconv.ParseFloat(val, 64)
 	if err != nil {
@@ -323,7 +328,7 @@ func tierStyle(val string, warn, bad float64) lipgloss.Style {
 	case v >= warn:
 		return sWarn
 	default:
-		return sGood
+		return sTableVal
 	}
 }
 

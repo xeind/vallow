@@ -33,7 +33,8 @@ type row struct {
 	path     string
 	line     int
 	severity string
-	stats    []kv // detail-pane table
+	stats    []kv  // detail-pane table
+	locs     []row // drill-in rows (a clone's locations); enter descends
 }
 
 // group is one entry in the Groups rail.
@@ -68,6 +69,12 @@ type Model struct {
 
 	filtering bool
 	query     string
+
+	// drill-in state: when non-nil the Findings pane shows these rows
+	// (e.g. a clone's locations) instead of the active group's findings
+	drillRows  []row
+	drillTitle string
+	drillPrev  int // findings cursor to restore on esc
 
 	width, height int
 }
@@ -123,18 +130,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "?":
 			m.showHelp = !m.showHelp
 		case "tab":
+			m.exitDrill()
 			m.active = (m.active + 1) % tabCount
 		case "shift+tab":
+			m.exitDrill()
 			m.active = (m.active + tabCount - 1) % tabCount
 		case "1":
+			m.exitDrill()
 			m.active = tabDead
 		case "2":
+			m.exitDrill()
 			m.active = tabDupes
 		case "3":
+			m.exitDrill()
 			m.active = tabHealth
 		case "l", "right", "J":
+			m.exitDrill()
 			m.moveGroup(1)
 		case "h", "left", "K":
+			m.exitDrill()
 			m.moveGroup(-1)
 		case "j", "down":
 			m.move(1)
@@ -153,13 +167,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filtering = true
 			m.query = ""
 		case "esc":
-			m.query = ""
+			if m.drillRows != nil {
+				m.exitDrill()
+			} else {
+				m.query = ""
+			}
 			m.clampCursor()
 		case "r":
 			if !m.loading {
 				return m, m.refresh()
 			}
 		case "enter":
+			if sel := m.selected(); sel != nil && len(sel.locs) > 0 && m.drillRows == nil {
+				m.drillRows = sel.locs
+				m.drillTitle = sel.title
+				m.drillPrev = m.cursor[m.active]
+				m.cursor[m.active] = 0
+				m.offset[m.active] = 0
+				return m, nil
+			}
 			return m, m.openEditor()
 		}
 	}
@@ -247,18 +273,33 @@ func (m Model) pageSize() int {
 	return max(1, m.height-4)
 }
 
-// visibleRows returns the active group's findings, filtered.
+func (m *Model) exitDrill() {
+	if m.drillRows == nil {
+		return
+	}
+	m.drillRows = nil
+	m.drillTitle = ""
+	m.cursor[m.active] = m.drillPrev
+	m.offset[m.active] = 0
+}
+
+// visibleRows returns the drill-in rows if descended, else the active
+// group's findings, filtered.
 func (m Model) visibleRows() []row {
-	g := m.activeGroup()
-	if g == nil {
-		return nil
+	rows := m.drillRows
+	if rows == nil {
+		g := m.activeGroup()
+		if g == nil {
+			return nil
+		}
+		rows = g.children
 	}
 	if m.query == "" {
-		return g.children
+		return rows
 	}
 	q := strings.ToLower(m.query)
 	var out []row
-	for _, r := range g.children {
+	for _, r := range rows {
 		if strings.Contains(strings.ToLower(r.title+" "+r.note+" "+r.path), q) {
 			out = append(out, r)
 		}
@@ -371,6 +412,7 @@ func (m *Model) rebuildGroups() {
 		}
 		var firstPath string
 		var firstLine int
+		var locs []row
 		for i, inst := range c.Instances {
 			p, line, lineEnd := inst.Norm()
 			if i == 0 {
@@ -380,12 +422,24 @@ func (m *Model) rebuildGroups() {
 				fmt.Sprintf("Loc %d", i+1),
 				fmt.Sprintf("%s:%d–%d", relPath(m.root, p), line, lineEnd),
 			})
+			locs = append(locs, row{
+				title: relPath(m.root, p),
+				note:  fmt.Sprintf("%d–%d", line, lineEnd),
+				path:  m.abs(p), line: line, severity: c.Severity,
+				stats: statsFor([]kv{
+					{"Clone", name},
+					{"Severity", c.Severity},
+					{"Lines", itoa(c.NumLines())},
+					{"Range", fmt.Sprintf("%d–%d", line, lineEnd)},
+				}),
+			})
 		}
 		m.groups[tabDupes][idx].children = append(m.groups[tabDupes][idx].children, row{
 			title: name,
 			note:  fmt.Sprintf("×%d · %dL", len(c.Instances), c.NumLines()),
 			path:  m.abs(firstPath), line: firstLine, severity: c.Severity,
 			stats: statsFor(stats),
+			locs:  locs,
 		})
 	}
 	// order buckets worst-first
@@ -450,6 +504,8 @@ func (m *Model) rebuildGroups() {
 		}
 	}
 
+	m.drillRows = nil
+	m.drillTitle = ""
 	for i := range m.cursor {
 		m.gcursor[i] = 0
 		m.cursor[i] = 0

@@ -75,6 +75,22 @@ func TestViewRendersPanesAndFindings(t *testing.T) {
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	_ = m.View()
 
+	// dupes drill-in: enter on a clone descends to its locations, esc returns
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = press(m, "2")
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	out = m.View()
+	if !strings.Contains(out, "▸") {
+		t.Errorf("drill-in breadcrumb missing after enter on clone:\n%s", out)
+	}
+	if !strings.Contains(out, ".astro") && !strings.Contains(out, ".tsx") {
+		t.Error("drill-in should list file locations")
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEscape})
+	if strings.Contains(m.View(), "▸") {
+		t.Error("esc should exit drill-in")
+	}
+
 	// navigation must not panic on empty filter results
 	m = press(m, "/")
 	m = press(m, "zzzznothing")

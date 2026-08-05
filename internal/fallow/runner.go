@@ -165,8 +165,14 @@ func Parse(data []byte) (*Report, error) {
 }
 
 func flatten(section string, it rawFinding) Finding {
+	kind := it.Kind
+	if kind == "" || kind == "multi-node" || kind == "self-loop" {
+		// v3 omits kind on some finding types; the section name is the
+		// real identity (re_export_cycles uses kind for the cycle shape)
+		kind = strings.ReplaceAll(section, "_", "-")
+	}
 	f := Finding{
-		Kind:    it.Kind,
+		Kind:    kind,
 		Path:    it.Path,
 		Line:    it.Line,
 		Actions: it.Actions,
