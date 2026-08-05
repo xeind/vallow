@@ -4,12 +4,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 )
 
-const previewContext = 9 // lines above/below the finding
+const (
+	previewContext = 9  // lines above/below the finding
+	groupsPaneW    = 24 // Groups rail width, dropped below narrowW
+	narrowW        = 90
+)
 
 func (m Model) View() string {
 	if m.width == 0 {
@@ -62,23 +67,69 @@ func (m Model) viewBody() string {
 		return m.viewHelp()
 	}
 	bodyH := m.height - 2
-	listW := m.width * 2 / 5
-	detailW := m.width - listW
+	narrow := m.width < narrowW
+
+	groupsW := 0
+	if !narrow {
+		groupsW = groupsPaneW
+	}
+	detailW := m.width * 45 / 100
+	listW := m.width - groupsW - detailW
 
 	rows := m.visibleRows()
 	pos := ""
 	if len(rows) > 0 {
 		pos = fmt.Sprintf("%d/%d", min(m.cursor[m.active], len(rows)-1)+1, len(rows))
 	}
-	listTitle := tabNames[m.active]
+	listTitle := "Findings"
+	if g := m.activeGroup(); g != nil && narrow {
+		listTitle = g.title // group rail hidden; show where we are
+	}
 	if m.query != "" {
 		listTitle += fmt.Sprintf(" /%s", m.query)
 	}
 
-	list := panel(listTitle, pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true)
-	detail := panel("Detail", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)
+	panes := []string{}
+	if !narrow {
+		panes = append(panes, panel("Groups", "", m.viewGroups(groupsW-2, bodyH-2), groupsW, bodyH, false))
+	}
+	panes = append(panes,
+		panel(listTitle, pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true),
+		panel("Detail", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
+	)
+	return lipgloss.JoinHorizontal(lipgloss.Top, panes...)
+}
 
-	return lipgloss.JoinHorizontal(lipgloss.Top, list, detail)
+func (m Model) viewGroups(w, h int) string {
+	gs := m.groups[m.active]
+	if len(gs) == 0 {
+		return sDim.Render("none")
+	}
+	cur := min(m.gcursor[m.active], len(gs)-1)
+	var b strings.Builder
+	for i, g := range gs {
+		if i >= h {
+			break
+		}
+		count := fmt.Sprintf("%d", len(g.children))
+		avail := w - 2 - lipgloss.Width(count) - 1
+		title := truncate(g.title, max(1, avail))
+		gap := w - 2 - lipgloss.Width(title) - lipgloss.Width(count)
+		if gap < 1 {
+			gap = 1
+		}
+		line := " " + title + strings.Repeat(" ", gap) + count
+		if i == cur {
+			b.WriteString(sSelected.Width(w).Render(line))
+		} else {
+			b.WriteString(sTitle.Render(" "+title) +
+				strings.Repeat(" ", gap) + sDim.Render(count))
+		}
+		if i < len(gs)-1 && i < h-1 {
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
 }
 
 func (m Model) viewList(w, h int) string {
@@ -102,9 +153,26 @@ func (m Model) viewList(w, h int) string {
 	}
 	end := min(len(rows), start+h)
 
+	// one column width for the whole list — notes align as a real column
+	noteW := 0
+	for _, r := range rows {
+		noteW = max(noteW, lipgloss.Width(r.note))
+	}
+	noteW = min(noteW, w/2)
+
+	// color numeric notes by magnitude tier within this list
+	maxScore := 0.0
+	for _, r := range rows {
+		if v, err := strconv.ParseFloat(r.note, 64); err == nil {
+			if v > maxScore {
+				maxScore = v
+			}
+		}
+	}
+
 	var b strings.Builder
 	for i := start; i < end; i++ {
-		b.WriteString(m.renderRow(rows[i], i == cur, w))
+		b.WriteString(m.renderRow(rows[i], i == cur, w, noteW, maxScore))
 		if i < end-1 {
 			b.WriteString("\n")
 		}
@@ -112,45 +180,45 @@ func (m Model) viewList(w, h int) string {
 	return b.String()
 }
 
-func (m Model) renderRow(r row, selected bool, w int) string {
-	if r.header {
-		chev := "▾"
-		if m.collapsed[m.key(r.groupID)] {
-			chev = "▸"
-		}
-		text := fmt.Sprintf("%s %s (%s)", chev, r.title, r.note)
-		if selected {
-			return sSelectedHdr.Width(w).Render(truncate(" "+text, w))
-		}
-		return sHeader.Render(truncate(" "+text, w))
-	}
-
-	dot := severityStyle(r.severity).Render("●")
-	title := r.title
-	// note is a right-aligned column at the pane edge (max 1/3 of the width)
-	note := truncate(r.note, max(4, w/3))
-	avail := w - 5 - lipgloss.Width(note) - 2
-	title = truncate(title, max(1, avail))
-	gap := w - 5 - lipgloss.Width(title) - lipgloss.Width(note)
+func (m Model) renderRow(r row, selected bool, w, noteW int, maxScore float64) string {
+	note := truncate(r.note, noteW)
+	note = strings.Repeat(" ", noteW-lipgloss.Width(note)) + note // right-align in column
+	avail := w - 5 - noteW - 2
+	title := truncate(r.title, max(1, avail))
+	gap := w - 5 - lipgloss.Width(title) - noteW
 	if gap < 1 {
 		gap = 1
 	}
 	if selected {
 		selDot := severityStyle(r.severity).Background(cSel).Render("●")
 		return sSelected.Render("   ") + selDot +
-			sSelected.Width(w-4).Render(" "+title+strings.Repeat(" ", gap-1)+note)
+			sSelected.Width(w-4).Render(" "+title+strings.Repeat(" ", gap)+note)
 	}
+	dot := severityStyle(r.severity).Render("●")
 	return "   " + dot + " " + sTitle.Render(title) +
-		strings.Repeat(" ", gap) + sDim.Render(note)
+		strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)
+}
+
+// noteStyle colors numeric annotations by tier within the visible list.
+func noteStyle(note string, maxScore float64) lipgloss.Style {
+	v, err := strconv.ParseFloat(note, 64)
+	if err != nil || maxScore == 0 {
+		return sDim
+	}
+	switch {
+	case v >= maxScore*2/3:
+		return sBad
+	case v >= maxScore/3:
+		return sWarn
+	default:
+		return sDim
+	}
 }
 
 func (m Model) viewDetail(w, h int) string {
 	sel := m.selected()
 	if sel == nil {
 		return sDim.Render("nothing selected")
-	}
-	if sel.header {
-		return sDim.Render("group — enter/space to toggle, l/h expand/collapse")
 	}
 	var b strings.Builder
 	b.WriteString(sAccent.Render(relPath(m.root, sel.path)))
@@ -166,8 +234,8 @@ func (m Model) viewDetail(w, h int) string {
 	return b.String()
 }
 
-// viewStats renders the finding's metadata as an aligned key/value table on a
-// raised surface.
+// viewStats renders the finding's metadata as an aligned, colorized key/value
+// table on a raised surface.
 func (m Model) viewStats(sel *row, w int) string {
 	if len(sel.stats) == 0 {
 		return ""
@@ -175,17 +243,56 @@ func (m Model) viewStats(sel *row, w int) string {
 	var lines []string
 	maxW := 0
 	for _, p := range sel.stats {
-		val := p.v
-		style := sTableVal
-		if p.k == "Severity" || p.k == "Exceeded" {
-			style = severityStyle(strings.ToLower(val)).Bold(true).Background(cSurface)
-		}
-		line := sTableKey.Render(p.k) + style.Render(truncate(val, w-16))
+		val := truncate(p.v, w-16)
+		line := sTableKey.Render(p.k) + statValueStyle(p.k, val).Render(val)
 		maxW = max(maxW, lipgloss.Width(line))
 		lines = append(lines, line)
 	}
 	// fixed width so the surface bg forms a clean rectangle, not a ragged edge
 	return sTableBox.Width(min(w, maxW+2)).Render(strings.Join(lines, "\n"))
+}
+
+// statValueStyle colors stat values by what they mean. Thresholds follow
+// fallow defaults (cyclomatic 20, cognitive 15).
+func statValueStyle(key, val string) lipgloss.Style {
+	surface := func(s lipgloss.Style) lipgloss.Style { return s.Background(cSurface) }
+	switch key {
+	case "File", "Clone":
+		return surface(sAccent)
+	case "Severity", "Exceeded", "Priority", "Effort":
+		return surface(severityStyle(strings.ToLower(val)).Bold(true))
+	case "Trend":
+		if strings.EqualFold(val, "accelerating") {
+			return surface(sWarn)
+		}
+		return surface(sTableVal)
+	case "Cyclomatic":
+		return surface(tierStyle(val, 20, 40))
+	case "Cognitive":
+		return surface(tierStyle(val, 15, 30))
+	case "Score":
+		return surface(tierStyle(val, 10, 30))
+	case "Lines", "Tokens", "Instances", "Commits":
+		return surface(sTableVal)
+	default:
+		return surface(sTableVal)
+	}
+}
+
+// tierStyle colors a numeric string: ok below warn, warn below bad, bad above.
+func tierStyle(val string, warn, bad float64) lipgloss.Style {
+	v, err := strconv.ParseFloat(val, 64)
+	if err != nil {
+		return sTableVal
+	}
+	switch {
+	case v >= bad:
+		return sBad.Bold(true)
+	case v >= warn:
+		return sWarn
+	default:
+		return sGood
+	}
 }
 
 func (m Model) previewFooter() string {
@@ -253,10 +360,10 @@ func (m Model) viewHelp() string {
 
   1 / 2 / 3       jump to Dead Code / Dupes / Health
   tab / shift+tab cycle tabs
-  j/k, ↑/↓        move    ctrl+d/u  half page    g/G  top/bottom
-  h / l, space    collapse / expand group (enter on a header toggles too)
+  J / K           previous / next group (left rail)
+  j/k, ↑/↓        move findings    ctrl+d/u  half page    g/G  top/bottom
   enter           open finding in $EDITOR at line
-  /               filter findings    esc  clear filter
+  /               filter findings in the active group    esc  clear
   r               re-run fallow
   ?               toggle this help
   q               quit

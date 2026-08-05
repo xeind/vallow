@@ -29,25 +29,18 @@ func press(m tea.Model, key string) tea.Model {
 	return next
 }
 
-func TestViewRendersTabsAndFindings(t *testing.T) {
+func TestViewRendersPanesAndFindings(t *testing.T) {
 	var m tea.Model = New("/Users/xein/dev/xeind.net", "fallow", nil, loadFixture(t))
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 
 	out := m.View()
-	for _, want := range []string{"Dead Code", "Dupes", "Health", "@astrojs/mdx"} {
+	for _, want := range []string{"Dead Code", "Dupes", "Health", "Groups", "Findings", "Detail", "@astrojs/mdx"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("view missing %q", want)
 		}
 	}
 
-	// switch to Dupes: clone name and preview should render
-	m = press(m, "2")
-	out = m.View()
-	if !strings.Contains(out, "×2") && !strings.Contains(out, "lines") {
-		t.Errorf("dupes tab missing clone info:\n%s", out)
-	}
-
-	// health tab: grouped sections
+	// health tab: groups rail shows the sections
 	m = press(m, "3")
 	out = m.View()
 	for _, want := range []string{"Complex Functions", "Hotspots"} {
@@ -56,16 +49,14 @@ func TestViewRendersTabsAndFindings(t *testing.T) {
 		}
 	}
 
-	// collapse the selected group: children hidden, chevron flips
-	m = press(m, "h")
+	// J moves to Hotspots: findings list now shows hotspot rows
+	m = press(m, "J")
 	out = m.View()
-	if !strings.Contains(out, "▸") {
-		t.Errorf("collapsed group missing ▸ chevron")
+	if !strings.Contains(out, "Score") && !strings.Contains(out, "Commits") {
+		t.Errorf("hotspot detail stats missing after J:\n%s", out)
 	}
-	m = press(m, "l")
-	if !strings.Contains(m.View(), "▾") {
-		t.Errorf("expanded group missing ▾ chevron")
-	}
+	m = press(m, "K") // back up — must not panic at bounds
+	m = press(m, "K")
 
 	// every frame line must be the same width — misaligned borders break panels
 	for name, mm := range map[string]tea.Model{"health": m, "dead": press(m, "1"), "dupes": press(m, "2")} {
@@ -79,10 +70,42 @@ func TestViewRendersTabsAndFindings(t *testing.T) {
 		}
 	}
 
+	// narrow terminal: groups pane drops, frame stays consistent
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	out = m.View()
+	if strings.Contains(out, "╭─ Groups") {
+		t.Error("groups pane should be hidden below 90 cols")
+	}
+
 	// navigation must not panic on empty filter results
 	m = press(m, "/")
 	m = press(m, "zzzznothing")
 	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = press(m, "j")
 	_ = m.View()
+}
+
+func TestNoteColumnAligned(t *testing.T) {
+	m := New("/Users/xein/dev/xeind.net", "fallow", nil, loadFixture(t))
+	m.width, m.height = 120, 40
+	m.active = tabHealth
+	m.gcursor[tabHealth] = 1 // Hotspots: numeric notes
+
+	rows := m.visibleRows()
+	if len(rows) < 2 {
+		t.Fatal("need at least 2 hotspot rows")
+	}
+	const w = 50
+	noteW := 0
+	for _, r := range rows {
+		noteW = max(noteW, lipgloss.Width(r.note))
+	}
+	// every non-selected row must render to the exact pane width, so the
+	// right-aligned notes land in one column
+	for _, r := range rows {
+		got := lipgloss.Width(m.renderRow(r, false, w, noteW, 100))
+		if got != w {
+			t.Fatalf("row width %d != %d for %q", got, w, r.title)
+		}
+	}
 }

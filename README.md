@@ -30,10 +30,11 @@ chrome and syntax highlighting. Add a theme by adding an entry to the map.
 
 | Key | Action |
 |---|---|
-| `1` `2` `3`, `tab`, `h`/`l` | switch tab (Dead Code / Dupes / Health) |
-| `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move |
+| `1` `2` `3`, `tab`/`shift+tab` | switch tab (Dead Code / Dupes / Health) |
+| `J`/`K` | previous/next group (left rail) |
+| `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move findings |
 | `enter` | open finding in `$EDITOR` at line |
-| `/` | filter, `esc` clears |
+| `/` | filter findings in the active group, `esc` clears |
 | `r` | re-run fallow |
 | `?` | help |
 | `q` | quit |

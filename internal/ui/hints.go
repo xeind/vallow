@@ -18,19 +18,12 @@ func (m Model) hints() []hint {
 	case m.filtering:
 		return []hint{{"↵", "keep"}, {"esc", "clear"}}
 	}
-	sel := m.selected()
-	if sel == nil {
-		return []hint{{"tab", "switch"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"}}
+	common := []hint{{"tab", "switch"}, {"J/K", "group"}, {"j/k", "move"},
+		{"/", "filter"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"}}
+	if sel := m.selected(); sel != nil {
+		return append([]hint{{"↵", "open"}}, common...)
 	}
-	common := []hint{{"tab", "switch"}, {"j/k", "move"}, {"/", "filter"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"}}
-	if sel.header {
-		open := hint{"↵", "expand"}
-		if !m.collapsed[m.key(sel.groupID)] {
-			open = hint{"↵", "collapse"}
-		}
-		return append([]hint{open}, common...)
-	}
-	return append([]hint{{"↵", "open"}, {"h", "fold"}}, common...)
+	return common
 }
 
 // renderHints draws hints as badge chips, dropping trailing ones that don't fit.

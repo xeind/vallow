@@ -25,19 +25,17 @@ var tabNames = [tabCount]string{"Dead Code", "Dupes", "Health"}
 
 type kv struct{ k, v string }
 
-// row is one selectable line: either a collapsible group header or a leaf.
+// row is one finding in the Findings pane.
 type row struct {
 	title    string
-	note     string // dim annotation shown right of the title
+	note     string // right-aligned column annotation
 	path     string
 	line     int
 	severity string
 	stats    []kv // detail-pane table
-	header   bool
-	groupID  string // headers: own id; leaves: parent id
 }
 
-// group is a collapsible bucket of findings.
+// group is one entry in the Groups rail.
 type group struct {
 	id       string
 	title    string
@@ -57,15 +55,15 @@ type Model struct {
 	cmd       string
 	extraArgs []string
 
-	report    *fallow.Report
-	groups    [tabCount][]group
-	collapsed map[string]bool
-	cursor    [tabCount]int
-	offset    [tabCount]int
-	active    tab
-	loading   bool
-	status    string
-	showHelp  bool
+	report  *fallow.Report
+	groups  [tabCount][]group
+	gcursor [tabCount]int // selected group per tab
+	cursor  [tabCount]int // selected finding within the active group
+	offset  [tabCount]int
+	active  tab
+	loading bool
+	status  string
+	showHelp bool
 
 	filtering bool
 	query     string
@@ -74,10 +72,7 @@ type Model struct {
 }
 
 func New(root, cmd string, extraArgs []string, report *fallow.Report) Model {
-	m := Model{
-		root: root, cmd: cmd, extraArgs: extraArgs,
-		report: report, collapsed: map[string]bool{},
-	}
+	m := Model{root: root, cmd: cmd, extraArgs: extraArgs, report: report}
 	m.rebuildGroups()
 	return m
 }
@@ -136,6 +131,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.active = tabDupes
 		case "3":
 			m.active = tabHealth
+		case "J":
+			m.moveGroup(1)
+		case "K":
+			m.moveGroup(-1)
 		case "j", "down":
 			m.move(1)
 		case "k", "up":
@@ -149,12 +148,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.offset[m.active] = 0
 		case "G":
 			m.move(len(m.visibleRows()))
-		case "h", "left":
-			m.collapse()
-		case "l", "right":
-			m.expand()
-		case " ":
-			m.toggle()
 		case "/":
 			m.filtering = true
 			m.query = ""
@@ -166,57 +159,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.refresh()
 			}
 		case "enter":
-			if sel := m.selected(); sel != nil && sel.header {
-				m.toggle()
-				return m, nil
-			}
 			return m, m.openEditor()
 		}
 	}
 	return m, nil
 }
 
-// collapse folds the current group (from a leaf it first jumps to the header).
-func (m *Model) collapse() {
-	sel := m.selected()
-	if sel == nil {
+func (m *Model) moveGroup(delta int) {
+	n := len(m.groups[m.active])
+	if n == 0 {
 		return
 	}
-	if !sel.header {
-		rows := m.visibleRows()
-		for i := m.cursor[m.active]; i >= 0; i-- {
-			if rows[i].header && rows[i].groupID == sel.groupID {
-				m.cursor[m.active] = i
-				break
-			}
-		}
+	g := m.gcursor[m.active] + delta
+	if g < 0 {
+		g = 0
 	}
-	m.collapsed[m.key(m.selected().groupID)] = true
-	m.clampCursor()
-}
-
-func (m *Model) expand() {
-	if sel := m.selected(); sel != nil && sel.header {
-		delete(m.collapsed, m.key(sel.groupID))
+	if g > n-1 {
+		g = n - 1
+	}
+	if g != m.gcursor[m.active] {
+		m.gcursor[m.active] = g
+		m.cursor[m.active] = 0
+		m.offset[m.active] = 0
 	}
 }
 
-func (m *Model) toggle() {
-	sel := m.selected()
-	if sel == nil || !sel.header {
-		return
+func (m Model) activeGroup() *group {
+	gs := m.groups[m.active]
+	if len(gs) == 0 {
+		return nil
 	}
-	k := m.key(sel.groupID)
-	if m.collapsed[k] {
-		delete(m.collapsed, k)
-	} else {
-		m.collapsed[k] = true
-	}
-	m.clampCursor()
-}
-
-func (m Model) key(groupID string) string {
-	return fmt.Sprintf("%d/%s", m.active, groupID)
+	return &gs[min(m.gcursor[m.active], len(gs)-1)]
 }
 
 func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -273,28 +246,20 @@ func (m Model) pageSize() int {
 	return max(1, m.height-4)
 }
 
-// visibleRows flattens groups honoring collapse state and filter.
+// visibleRows returns the active group's findings, filtered.
 func (m Model) visibleRows() []row {
-	var out []row
+	g := m.activeGroup()
+	if g == nil {
+		return nil
+	}
+	if m.query == "" {
+		return g.children
+	}
 	q := strings.ToLower(m.query)
-	for _, g := range m.groups[m.active] {
-		var kids []row
-		for _, r := range g.children {
-			if q == "" || strings.Contains(strings.ToLower(r.title+" "+r.note+" "+r.path), q) {
-				kids = append(kids, r)
-			}
-		}
-		if len(kids) == 0 && q != "" {
-			continue
-		}
-		hdr := row{
-			title: g.title, severity: g.severity,
-			note:   fmt.Sprintf("%d", len(kids)),
-			header: true, groupID: g.id,
-		}
-		out = append(out, hdr)
-		if !m.collapsed[m.key(g.id)] {
-			out = append(out, kids...)
+	var out []row
+	for _, r := range g.children {
+		if strings.Contains(strings.ToLower(r.title+" "+r.note+" "+r.path), q) {
+			out = append(out, r)
 		}
 	}
 	return out
@@ -336,7 +301,7 @@ func execAsync(name string, args ...string) tea.Cmd {
 	}
 }
 
-// rebuildGroups shapes the report into collapsible groups per tab.
+// rebuildGroups shapes the report into the Groups rail per tab.
 func (m *Model) rebuildGroups() {
 	for i := range m.groups {
 		m.groups[i] = nil
@@ -364,7 +329,7 @@ func (m *Model) rebuildGroups() {
 		}
 		leaf := row{
 			title: title, note: relPath(m.root, f.Path),
-			path: m.abs(f.Path), line: f.Line, groupID: kind,
+			path: m.abs(f.Path), line: f.Line,
 			stats: statsFor([]kv{
 				{"Kind", f.Kind},
 				{"File", relPath(m.root, f.Path)},
@@ -376,7 +341,7 @@ func (m *Model) rebuildGroups() {
 		m.groups[tabDead][idx].children = append(m.groups[tabDead][idx].children, leaf)
 	}
 
-	// Dupes: each clone group is a collapsible header; instances are leaves.
+	// Dupes: one group per clone; instances are the findings.
 	for _, c := range m.report.Clones {
 		name := c.SuggestedName
 		if name == "" {
@@ -384,7 +349,7 @@ func (m *Model) rebuildGroups() {
 		}
 		g := group{
 			id:       c.Fingerprint,
-			title:    fmt.Sprintf("%s · %d lines", name, c.NumLines()),
+			title:    name,
 			severity: c.Severity,
 		}
 		for _, inst := range c.Instances {
@@ -392,7 +357,7 @@ func (m *Model) rebuildGroups() {
 			g.children = append(g.children, row{
 				title: relPath(m.root, p),
 				note:  fmt.Sprintf("%d–%d", line, lineEnd),
-				path:  m.abs(p), line: line, severity: c.Severity, groupID: c.Fingerprint,
+				path:  m.abs(p), line: line, severity: c.Severity,
 				stats: statsFor([]kv{
 					{"Clone", name},
 					{"Severity", c.Severity},
@@ -407,12 +372,11 @@ func (m *Model) rebuildGroups() {
 	}
 
 	// Health: fixed groups.
-	var comp, hot, tgt group
-	comp = group{id: "complexity", title: "Complex Functions"}
+	comp := group{id: "complexity", title: "Complex Functions"}
 	for _, c := range m.report.Complex {
 		comp.children = append(comp.children, row{
 			title: c.Name, note: relPath(m.root, c.Path),
-			path: m.abs(c.Path), line: c.Line, severity: c.Exceeded, groupID: comp.id,
+			path: m.abs(c.Path), line: c.Line, severity: c.Exceeded,
 			stats: statsFor([]kv{
 				{"File", relPath(m.root, c.Path)},
 				{"Cyclomatic", itoa(c.Cyclomatic)},
@@ -422,12 +386,12 @@ func (m *Model) rebuildGroups() {
 			}),
 		})
 	}
-	hot = group{id: "hotspots", title: "Hotspots"}
+	hot := group{id: "hotspots", title: "Hotspots"}
 	for _, h := range m.report.Hotspots {
 		hot.children = append(hot.children, row{
 			title: relPath(m.root, h.Path),
 			note:  fmt.Sprintf("%.0f", h.Score),
-			path:  m.abs(h.Path), line: 1, groupID: hot.id,
+			path:  m.abs(h.Path), line: 1,
 			stats: statsFor([]kv{
 				{"Score", fmt.Sprintf("%.1f", h.Score)},
 				{"Commits", itoa(h.Commits)},
@@ -437,11 +401,11 @@ func (m *Model) rebuildGroups() {
 			}),
 		})
 	}
-	tgt = group{id: "targets", title: "Refactor Targets"}
+	tgt := group{id: "targets", title: "Refactor Targets"}
 	for _, t := range m.report.Targets {
 		tgt.children = append(tgt.children, row{
 			title: t.Recommendation, note: relPath(m.root, t.Path),
-			path: m.abs(t.Path), line: 1, groupID: tgt.id,
+			path: m.abs(t.Path), line: 1,
 			stats: statsFor([]kv{
 				{"File", relPath(m.root, t.Path)},
 				{"Category", t.Category},
@@ -457,6 +421,7 @@ func (m *Model) rebuildGroups() {
 	}
 
 	for i := range m.cursor {
+		m.gcursor[i] = 0
 		m.cursor[i] = 0
 		m.offset[i] = 0
 	}
