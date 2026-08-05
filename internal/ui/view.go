@@ -116,8 +116,15 @@ func (m Model) viewBody() string {
 	}
 	bodyH := m.height - 3 // tabs + groups row + footer
 
-	detailW := m.width * 45 / 100
-	listW := m.width - detailW
+	// size the findings pane to its content: widest row wins, clamped to
+	// 30%..50% of the terminal. Detail takes the rest.
+	need := 0
+	for _, r := range m.visibleRows() {
+		w := 5 + lipgloss.Width(r.title) + 2 + lipgloss.Width(r.note) + 3
+		need = max(need, w)
+	}
+	listW := max(m.width*30/100, min(need, m.width*50/100))
+	detailW := m.width - listW
 
 	rows := m.visibleRows()
 	pos := ""
