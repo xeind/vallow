@@ -47,11 +47,24 @@ func TestViewRendersTabsAndFindings(t *testing.T) {
 		t.Errorf("dupes tab missing clone info:\n%s", out)
 	}
 
-	// health tab
+	// health tab: grouped sections
 	m = press(m, "3")
 	out = m.View()
-	if !strings.Contains(out, "complexity") {
-		t.Errorf("health tab missing complexity rows")
+	for _, want := range []string{"Complex Functions", "Hotspots"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("health tab missing %q group", want)
+		}
+	}
+
+	// collapse the selected group: children hidden, chevron flips
+	m = press(m, "h")
+	out = m.View()
+	if !strings.Contains(out, "▸") {
+		t.Errorf("collapsed group missing ▸ chevron")
+	}
+	m = press(m, "l")
+	if !strings.Contains(m.View(), "▾") {
+		t.Errorf("expanded group missing ▾ chevron")
 	}
 
 	// every frame line must be the same width — misaligned borders break panels

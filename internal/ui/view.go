@@ -25,14 +25,18 @@ func (m Model) View() string {
 func (m Model) viewTabs() string {
 	var tabs []string
 	for i := tab(0); i < tabCount; i++ {
-		label := fmt.Sprintf("[%d] %s %d", i+1, tabNames[i], len(m.rows[i]))
+		total := 0
+		for _, g := range m.groups[i] {
+			total += len(g.children)
+		}
+		label := fmt.Sprintf("%s %d", tabNames[i], total)
 		if i == m.active {
 			tabs = append(tabs, sTabActive.Render(label))
 		} else {
 			tabs = append(tabs, sTab.Render(label))
 		}
 	}
-	left := lipgloss.JoinHorizontal(lipgloss.Top, tabs...)
+	left := " " + lipgloss.JoinHorizontal(lipgloss.Top, tabs...)
 
 	right := ""
 	if m.report != nil && m.report.Score != nil {
@@ -57,7 +61,7 @@ func (m Model) viewBody() string {
 	if m.showHelp {
 		return m.viewHelp()
 	}
-	bodyH := m.height - 2 // tab bar + footer
+	bodyH := m.height - 2
 	listW := m.width * 2 / 5
 	detailW := m.width - listW
 
@@ -72,7 +76,7 @@ func (m Model) viewBody() string {
 	}
 
 	list := panel(listTitle, pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true)
-	detail := panel("Preview", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)
+	detail := panel("Detail", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)
 
 	return lipgloss.JoinHorizontal(lipgloss.Top, list, detail)
 }
@@ -89,30 +93,18 @@ func (m Model) viewList(w, h int) string {
 		return sGood.Render("✓ no findings")
 	}
 	cur := min(m.cursor[m.active], len(rows)-1)
-	perRow := 2
-	visible := max(1, h/perRow)
-	start := min(m.offset[m.active], max(0, len(rows)-visible))
+	start := min(m.offset[m.active], max(0, len(rows)-h))
 	if cur < start {
 		start = cur
 	}
-	if cur >= start+visible {
-		start = cur - visible + 1
+	if cur >= start+h {
+		start = cur - h + 1
 	}
-	end := min(len(rows), start+visible)
+	end := min(len(rows), start+h)
 
 	var b strings.Builder
 	for i := start; i < end; i++ {
-		r := rows[i]
-		dot := severityStyle(severityOf(r.sub)).Render("●")
-		title := truncate(r.title, w-2)
-		sub := truncate(r.sub, w-4)
-		if i == cur {
-			b.WriteString(sSelected.Width(w).Render("▌" + dot + " " + title))
-		} else {
-			b.WriteString(" " + dot + " " + sTitle.Render(title))
-		}
-		b.WriteString("\n")
-		b.WriteString(sDim.Render("    " + sub))
+		b.WriteString(m.renderRow(rows[i], i == cur, w))
 		if i < end-1 {
 			b.WriteString("\n")
 		}
@@ -120,14 +112,43 @@ func (m Model) viewList(w, h int) string {
 	return b.String()
 }
 
-// severityOf sniffs a severity word out of the row annotation for the dot color.
-func severityOf(sub string) string {
-	for _, sev := range []string{"critical", "high", "severe", "moderate", "medium"} {
-		if strings.Contains(sub, sev) {
-			return sev
+func (m Model) renderRow(r row, selected bool, w int) string {
+	if r.header {
+		chev := "▾"
+		if m.collapsed[m.key(r.groupID)] {
+			chev = "▸"
 		}
+		text := fmt.Sprintf("%s %s (%s)", chev, r.title, r.note)
+		if selected {
+			return sSelectedHdr.Width(w).Render(truncate(" "+text, w))
+		}
+		return sHeader.Render(truncate(" "+text, w))
 	}
-	return ""
+
+	dot := severityStyle(r.severity).Render("●")
+	title := r.title
+	note := r.note
+	// layout: "   ● title  note" with note right-dimmed, both truncated
+	avail := w - 5
+	if lipgloss.Width(title) > avail {
+		title = truncate(title, avail)
+		note = ""
+	} else if note != "" {
+		rest := avail - lipgloss.Width(title) - 2
+		note = truncate(note, rest)
+	}
+	if selected {
+		line := "   " + title
+		if note != "" {
+			line += "  " + note
+		}
+		return sSelected.Width(w).Render(truncate(line, w))
+	}
+	out := "   " + dot + " " + sTitle.Render(title)
+	if note != "" {
+		out += "  " + sDim.Render(note)
+	}
+	return out
 }
 
 func (m Model) viewDetail(w, h int) string {
@@ -135,16 +156,39 @@ func (m Model) viewDetail(w, h int) string {
 	if sel == nil {
 		return sDim.Render("nothing selected")
 	}
+	if sel.header {
+		return sDim.Render("group — enter/space to toggle, l/h expand/collapse")
+	}
 	var b strings.Builder
 	b.WriteString(sAccent.Render(relPath(m.root, sel.path)))
 	if sel.line > 0 {
 		b.WriteString(sDim.Render(fmt.Sprintf(":%d", sel.line)))
 	}
-	b.WriteString("\n")
-	b.WriteString(sDim.Render(truncate(sel.sub, w)))
 	b.WriteString("\n\n")
-	b.WriteString(m.preview(sel, w, h-3))
+	tbl := m.viewStats(sel, w)
+	b.WriteString(tbl)
+	b.WriteString("\n\n")
+	used := 3 + strings.Count(tbl, "\n") + 1
+	b.WriteString(m.preview(sel, w, h-used))
 	return b.String()
+}
+
+// viewStats renders the finding's metadata as an aligned key/value table on a
+// raised surface.
+func (m Model) viewStats(sel *row, w int) string {
+	if len(sel.stats) == 0 {
+		return ""
+	}
+	var lines []string
+	for _, p := range sel.stats {
+		val := p.v
+		style := sTableVal
+		if p.k == "Severity" || p.k == "Exceeded" {
+			style = severityStyle(strings.ToLower(val)).Bold(true)
+		}
+		lines = append(lines, sTableKey.Render(p.k)+style.Render(truncate(val, w-16)))
+	}
+	return sTableBox.Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) previewFooter() string {
@@ -156,7 +200,7 @@ func (m Model) previewFooter() string {
 }
 
 func (m Model) preview(sel *row, w, h int) string {
-	if sel.path == "" {
+	if sel.path == "" || h < 3 {
 		return ""
 	}
 	data, err := os.ReadFile(sel.path)
@@ -168,7 +212,7 @@ func (m Model) preview(sel *row, w, h int) string {
 	plain := strings.Split(src, "\n")
 
 	center := max(sel.line, 1)
-	ctx := min(previewContext, max(1, h/2))
+	ctx := min(previewContext, max(1, (h-1)/2))
 	start := max(1, center-ctx)
 	end := min(len(plain), center+ctx)
 
@@ -196,7 +240,15 @@ func (m Model) viewFooter() string {
 	if m.filtering {
 		return sAccent.Render(" /") + sTitle.Render(m.query) + sDim.Render("▌  enter keep · esc clear")
 	}
-	keys := sKeyBar.Render(" 1-3 tabs · j/k move · enter open · / filter · r refresh · ? help · q quit")
+	binds := [][2]string{
+		{"tab", "switch"}, {"j/k", "move"}, {"h/l", "fold"},
+		{"↵", "open"}, {"/", "filter"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"},
+	}
+	var parts []string
+	for _, kb := range binds {
+		parts = append(parts, sKeycap.Render(kb[0])+" "+sKeyDesc.Render(kb[1]))
+	}
+	keys := " " + strings.Join(parts, sFaint.Render(" · "))
 	status := m.status
 	gap := m.width - lipgloss.Width(keys) - lipgloss.Width(status) - 1
 	if gap < 1 {
@@ -209,14 +261,15 @@ func (m Model) viewHelp() string {
 	help := `
   vallow — fallow findings TUI
 
-  1 / 2 / 3      jump to Dead Code / Dupes / Health
-  tab, h/l       cycle tabs
-  j/k, ↑/↓       move    ctrl+d/u  half page    g/G  top/bottom
-  enter          open finding in $EDITOR at line
-  /              filter findings    esc  clear filter
-  r              re-run fallow
-  ?              toggle this help
-  q              quit
+  1 / 2 / 3       jump to Dead Code / Dupes / Health
+  tab / shift+tab cycle tabs
+  j/k, ↑/↓        move    ctrl+d/u  half page    g/G  top/bottom
+  h / l, space    collapse / expand group (enter on a header toggles too)
+  enter           open finding in $EDITOR at line
+  /               filter findings    esc  clear filter
+  r               re-run fallow
+  ?               toggle this help
+  q               quit
 `
 	return panel("Help", "", sTitle.Render(help), m.width, m.height-2, true)
 }
