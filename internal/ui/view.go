@@ -22,21 +22,28 @@ func (m Model) View() string {
 	)
 }
 
-// groupChips renders the group selector line inside the expanded panel,
-// windowed so the active chip is always visible.
-func (m Model) groupChips(avail int) string {
-	gs := m.groups[m.active]
+// groupChipsFor renders a panel's group selector line, windowed so the
+// active chip is always visible. Rendered in every panel — content must not
+// shift when focus moves.
+func (m Model) groupChipsFor(t tab, avail int, focused bool) string {
+	gs := m.groups[t]
 	if len(gs) == 0 {
 		return sDim.Render(" no groups")
 	}
-	cur := min(m.gcursor[m.active], len(gs)-1)
-	avail -= lipgloss.Width("  h/l")
+	cur := min(m.gcursor[t], len(gs)-1)
+	if focused {
+		avail -= lipgloss.Width("  h/l")
+	}
 
+	activeStyle := sTabActive
+	if !focused {
+		activeStyle = sSelectedHdr.Padding(0, 1)
+	}
 	chips := make([]string, len(gs))
 	for i, g := range gs {
 		count := fmt.Sprintf("%d", len(g.children))
 		if i == cur {
-			chips[i] = sTabActive.Render(g.title + " " + count)
+			chips[i] = activeStyle.Render(g.title + " " + count)
 		} else {
 			chips[i] = sTab.Render(g.title+" ") + groupSeverityStyle(g).Render(count) + " "
 		}
@@ -63,7 +70,9 @@ func (m Model) groupChips(avail int) string {
 		}
 		b.WriteString(chips[i])
 	}
-	b.WriteString("  " + sDim.Render("h/l"))
+	if focused {
+		b.WriteString("  " + sDim.Render("h/l"))
+	}
 	return b.String()
 }
 
@@ -142,12 +151,8 @@ func (m Model) areaPanel(i tab, w, h int) string {
 		pos = fmt.Sprintf("%d of %d", min(m.cursor[i], len(rows)-1)+1, len(rows))
 	}
 
-	var content string
-	if focused {
-		content = m.groupChips(w-2) + "\n" + m.viewListFor(i, w-2, h-3)
-	} else {
-		content = m.viewListFor(i, w-2, h-2)
-	}
+	// chips render in every panel so content never shifts on focus change
+	content := m.groupChipsFor(i, w-2, focused) + "\n" + m.viewListFor(i, w-2, h-3)
 	return panel(title, hint, pos, content, w, h, focused)
 }
 
