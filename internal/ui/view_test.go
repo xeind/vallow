@@ -34,13 +34,13 @@ func TestViewRendersPanesAndFindings(t *testing.T) {
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 
 	out := m.View()
-	for _, want := range []string{"Dead Code", "Dupes", "Health", "Groups", "Findings", "Detail", "@astrojs/mdx"} {
+	for _, want := range []string{"Dead Code", "Dupes", "Health", "J / K", "Detail", "@astrojs/mdx"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("view missing %q", want)
 		}
 	}
 
-	// health tab: groups rail shows the sections
+	// health tab: groups row shows the sections as chips
 	m = press(m, "3")
 	out = m.View()
 	for _, want := range []string{"Complex Functions", "Hotspots"} {
@@ -59,23 +59,21 @@ func TestViewRendersPanesAndFindings(t *testing.T) {
 	m = press(m, "K")
 
 	// every frame line must be the same width — misaligned borders break panels
+	// panel lines start after tabs + groups rows
 	for name, mm := range map[string]tea.Model{"health": m, "dead": press(m, "1"), "dupes": press(m, "2")} {
 		frame := mm.View()
 		lines := strings.Split(frame, "\n")
-		w := lipgloss.Width(lines[1])
-		for i, l := range lines[1 : len(lines)-1] {
+		w := lipgloss.Width(lines[2])
+		for i, l := range lines[2 : len(lines)-1] {
 			if lw := lipgloss.Width(l); lw != w {
-				t.Fatalf("%s tab: line %d width %d != %d:\n%q", name, i+1, lw, w, l)
+				t.Fatalf("%s tab: line %d width %d != %d:\n%q", name, i+2, lw, w, l)
 			}
 		}
 	}
 
-	// narrow terminal: groups pane drops, frame stays consistent
+	// narrow terminal: frame must not blow up, groups row windows with …
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
-	out = m.View()
-	if strings.Contains(out, "╭─ Groups") {
-		t.Error("groups pane should be hidden below 90 cols")
-	}
+	_ = m.View()
 
 	// navigation must not panic on empty filter results
 	m = press(m, "/")

@@ -12,7 +12,7 @@ import (
 //	╭─ Findings ────────────╮
 //	│ …                     │
 //	╰──────────────── 3/41 ─╯
-func panel(title, footer, content string, w, h int, focused bool) string {
+func panel(title, hint, footer, content string, w, h int, focused bool) string {
 	if w < 4 || h < 2 {
 		return ""
 	}
@@ -25,6 +25,9 @@ func panel(title, footer, content string, w, h int, focused bool) string {
 	innerW, innerH := w-2, h-2
 
 	titleSeg := " " + titleStyle.Render(title) + " "
+	if hint != "" {
+		titleSeg += sDim.Render(hint) + " "
+	}
 	fill := innerW - 1 - lipgloss.Width(titleSeg)
 	if fill < 0 {
 		titleSeg = ""

@@ -10,11 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-const (
-	previewContext = 9  // lines above/below the finding
-	groupsPaneW    = 24 // Groups rail width, dropped below narrowW
-	narrowW        = 90
-)
+const previewContext = 9 // lines above/below the finding
 
 func (m Model) View() string {
 	if m.width == 0 {
@@ -22,6 +18,7 @@ func (m Model) View() string {
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,
 		m.viewTabs(),
+		m.viewGroupsRow(),
 		m.viewBody(),
 		m.viewFooter(),
 	)
@@ -41,7 +38,8 @@ func (m Model) viewTabs() string {
 			tabs = append(tabs, sTab.Render(label))
 		}
 	}
-	left := " " + lipgloss.JoinHorizontal(lipgloss.Top, tabs...)
+	left := " " + lipgloss.JoinHorizontal(lipgloss.Top, tabs...) +
+		"  " + sDim.Render("tab · 1-3")
 
 	right := ""
 	if m.report != nil && m.report.Score != nil {
@@ -62,19 +60,64 @@ func (m Model) viewTabs() string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
+// viewGroupsRow renders the second tab row: one chip per group, chained under
+// the analysis tabs, with its controls hinted after.
+func (m Model) viewGroupsRow() string {
+	gs := m.groups[m.active]
+	if len(gs) == 0 {
+		return " " + sDim.Render("no groups")
+	}
+	cur := min(m.gcursor[m.active], len(gs)-1)
+
+	hintW := lipgloss.Width("  J / K")
+	avail := m.width - 1 - hintW
+
+	chips := make([]string, len(gs))
+	for i, g := range gs {
+		count := fmt.Sprintf("%d", len(g.children))
+		if i == cur {
+			chips[i] = sTabActive.Render(g.title + " " + count)
+		} else {
+			chips[i] = sTab.Render(g.title+" ") + groupSeverityStyle(g).Render(count) + " "
+		}
+	}
+
+	// window the chips so the active one is always visible
+	start := 0
+	widthFrom := func(s int) int {
+		w := 0
+		for i := s; i <= cur; i++ {
+			w += lipgloss.Width(chips[i])
+		}
+		return w
+	}
+	for start < cur && widthFrom(start) > avail {
+		start++
+	}
+	var b strings.Builder
+	b.WriteString(" ")
+	if start > 0 {
+		b.WriteString(sDim.Render("… "))
+	}
+	for i := start; i < len(chips); i++ {
+		if lipgloss.Width(b.String())+lipgloss.Width(chips[i]) > avail {
+			b.WriteString(sDim.Render("…"))
+			break
+		}
+		b.WriteString(chips[i])
+	}
+	b.WriteString("  " + sDim.Render("J / K"))
+	return b.String()
+}
+
 func (m Model) viewBody() string {
 	if m.showHelp {
 		return m.viewHelp()
 	}
-	bodyH := m.height - 2
-	narrow := m.width < narrowW
+	bodyH := m.height - 3 // tabs + groups row + footer
 
-	groupsW := 0
-	if !narrow {
-		groupsW = groupsPaneW
-	}
 	detailW := m.width * 45 / 100
-	listW := m.width - groupsW - detailW
+	listW := m.width - detailW
 
 	rows := m.visibleRows()
 	pos := ""
@@ -82,54 +125,17 @@ func (m Model) viewBody() string {
 		pos = fmt.Sprintf("%d/%d", min(m.cursor[m.active], len(rows)-1)+1, len(rows))
 	}
 	listTitle := "Findings"
-	if g := m.activeGroup(); g != nil && narrow {
-		listTitle = g.title // group rail hidden; show where we are
+	if g := m.activeGroup(); g != nil {
+		listTitle = g.title
 	}
 	if m.query != "" {
 		listTitle += fmt.Sprintf(" /%s", m.query)
 	}
 
-	panes := []string{}
-	if !narrow {
-		panes = append(panes, panel("Groups", "", m.viewGroups(groupsW-2, bodyH-2), groupsW, bodyH, false))
-	}
-	panes = append(panes,
-		panel(listTitle, pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true),
-		panel("Detail", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
+	return lipgloss.JoinHorizontal(lipgloss.Top,
+		panel(listTitle, "j/k · ↵ open", pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true),
+		panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
 	)
-	return lipgloss.JoinHorizontal(lipgloss.Top, panes...)
-}
-
-func (m Model) viewGroups(w, h int) string {
-	gs := m.groups[m.active]
-	if len(gs) == 0 {
-		return sDim.Render("none")
-	}
-	cur := min(m.gcursor[m.active], len(gs)-1)
-	var b strings.Builder
-	for i, g := range gs {
-		if i >= h {
-			break
-		}
-		count := fmt.Sprintf("%d", len(g.children))
-		avail := w - 2 - lipgloss.Width(count) - 1
-		title := truncate(g.title, max(1, avail))
-		gap := w - 2 - lipgloss.Width(title) - lipgloss.Width(count)
-		if gap < 1 {
-			gap = 1
-		}
-		line := " " + title + strings.Repeat(" ", gap) + count
-		if i == cur {
-			b.WriteString(sSelected.Width(w).Render(line))
-		} else {
-			b.WriteString(sTitle.Render(" "+title) +
-				strings.Repeat(" ", gap) + groupSeverityStyle(g).Render(count))
-		}
-		if i < len(gs)-1 && i < h-1 {
-			b.WriteString("\n")
-		}
-	}
-	return b.String()
 }
 
 func (m Model) viewList(w, h int) string {
@@ -387,7 +393,7 @@ func (m Model) viewHelp() string {
   ?               toggle this help
   q               quit
 `
-	return panel("Help", "", sTitle.Render(help), m.width, m.height-2, true)
+	return panel("Help", "", "", sTitle.Render(help), m.width, m.height-3, true)
 }
 
 func truncate(s string, w int) string {
