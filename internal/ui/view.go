@@ -127,28 +127,20 @@ func (m Model) renderRow(r row, selected bool, w int) string {
 
 	dot := severityStyle(r.severity).Render("●")
 	title := r.title
-	note := r.note
-	// layout: "   ● title  note" with note right-dimmed, both truncated
-	avail := w - 5
-	if lipgloss.Width(title) > avail {
-		title = truncate(title, avail)
-		note = ""
-	} else if note != "" {
-		rest := avail - lipgloss.Width(title) - 2
-		note = truncate(note, rest)
+	// note is a right-aligned column at the pane edge (max 1/3 of the width)
+	note := truncate(r.note, max(4, w/3))
+	avail := w - 5 - lipgloss.Width(note) - 2
+	title = truncate(title, max(1, avail))
+	gap := w - 5 - lipgloss.Width(title) - lipgloss.Width(note)
+	if gap < 1 {
+		gap = 1
 	}
 	if selected {
-		line := "   " + title
-		if note != "" {
-			line += "  " + note
-		}
+		line := "   " + title + strings.Repeat(" ", gap) + note
 		return sSelected.Width(w).Render(truncate(line, w))
 	}
-	out := "   " + dot + " " + sTitle.Render(title)
-	if note != "" {
-		out += "  " + sDim.Render(note)
-	}
-	return out
+	return "   " + dot + " " + sTitle.Render(title) +
+		strings.Repeat(" ", gap) + sDim.Render(note)
 }
 
 func (m Model) viewDetail(w, h int) string {

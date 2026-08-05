@@ -426,7 +426,7 @@ func (m *Model) rebuildGroups() {
 	for _, h := range m.report.Hotspots {
 		hot.children = append(hot.children, row{
 			title: relPath(m.root, h.Path),
-			note:  fmt.Sprintf("score %.0f", h.Score),
+			note:  fmt.Sprintf("%.0f", h.Score),
 			path:  m.abs(h.Path), line: 1, groupID: hot.id,
 			stats: statsFor([]kv{
 				{"Score", fmt.Sprintf("%.1f", h.Score)},
