@@ -26,14 +26,14 @@ func (m Model) hints() []hint {
 	}
 	common = append(common, hint{"?", "help"})
 	if m.drillRows != nil {
-		return append([]hint{{"↵", "open"}, {"H", "back"}, {"y", "copy"}}, common...)
+		return append([]hint{{"↵", "open"}, {"H", "back"}, {"a", "actions"}}, common...)
 	}
 	if sel := m.selected(); sel != nil {
 		if len(sel.locs) > 0 {
 			// enter drills here too — say so on the key whose meaning changed
-			return append([]hint{{"↵/L", "locations"}, {"y", "copy"}}, common...)
+			return append([]hint{{"↵/L", "locations"}, {"a", "actions"}}, common...)
 		}
-		return append([]hint{{"↵", "open"}, {"y", "copy"}}, common...)
+		return append([]hint{{"↵", "open"}, {"a", "actions"}}, common...)
 	}
 	return common
 }

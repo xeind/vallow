@@ -448,6 +448,18 @@ func (m Model) preview(sel *row, w, h int) string {
 }
 
 func (m Model) viewFooter() string {
+	if m.menuOpen {
+		// gitu-style transient: the actions for the thing under the cursor
+		acts := []hint{}
+		if sel := m.selected(); sel != nil {
+			if sel.suppress != "" {
+				acts = append(acts, hint{"s", "suppress"})
+			}
+			acts = append(acts, hint{"o", "open"}, hint{"y", "copy"})
+		}
+		acts = append(acts, hint{"esc", "cancel"})
+		return sAccent.Render(" actions ") + renderHints(acts, m.width-10)
+	}
 	if m.filtering {
 		q := truncate(m.query, max(8, m.width/3)) // long queries must not wrap the frame
 		return sAccent.Render(" /") + sTitle.Render(q) + sDim.Render("▌  ") +
@@ -473,6 +485,8 @@ func (m Model) viewHelp() string {
   enter           open finding in $EDITOR (on a clone: enter its locations)
   L / H           enter / leave a clone's locations (esc leaves too)
   [ / ]           scroll the code preview
+  a               action menu for the finding (transient, esc cancels)
+  s               suppress: insert fallow-ignore comment, re-run
   y               copy path:line to clipboard
   /               filter the focused panel's findings    esc  clear
   r               re-run fallow

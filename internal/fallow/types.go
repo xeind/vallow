@@ -58,6 +58,7 @@ type CloneGroup struct {
 	Lines         int        `json:"lines"`
 	LineCount     int        `json:"line_count"`
 	Severity      string     `json:"severity"`
+	Actions       []Action   `json:"actions"`
 }
 
 // NumLines returns the clone length regardless of schema vintage.

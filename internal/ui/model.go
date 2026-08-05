@@ -33,8 +33,9 @@ type row struct {
 	path     string
 	line     int
 	severity string
-	stats    []kv  // detail-pane table
-	locs     []row // drill-in rows (a clone's locations); enter/L descends
+	stats    []kv   // detail-pane table
+	locs     []row  // drill-in rows (a clone's locations); enter/L descends
+	suppress string // suppression comment to insert above line, "" if none
 }
 
 // group is one selectable group of findings within an area panel.
@@ -74,6 +75,7 @@ type Model struct {
 
 	filtering bool
 	query     string
+	menuOpen  bool // transient action menu (gitu-style) in the footer
 
 	// drill-in state: when non-nil the Findings pane shows these rows
 	// (e.g. a clone's locations) instead of the active group's findings
@@ -153,6 +155,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.filtering {
 			return m.updateFilter(msg)
 		}
+		// transient action menu: only its own keys work while open
+		if m.menuOpen {
+			m.menuOpen = false
+			switch msg.String() {
+			case "s":
+				return m, m.suppressFinding()
+			case "o", "enter":
+				return m, m.openEditor()
+			case "y":
+				return m, m.yankPath()
+			}
+			return m, nil // any other key cancels
+		}
 		// help is modal: nothing may fire invisibly behind the overlay
 		if m.showHelp {
 			switch msg.String() {
@@ -199,6 +214,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollPreview(-previewStep)
 		case "y":
 			return m, m.yankPath()
+		case "a":
+			if m.selected() != nil {
+				m.menuOpen = true
+			}
+		case "s":
+			return m, m.suppressFinding()
 		case "ctrl+d":
 			m.move(m.pageSize() / 2)
 		case "ctrl+u":
@@ -308,6 +329,62 @@ func (m *Model) scrollPreview(delta int) {
 		base := max(sel.line, 1)
 		m.previewOff = max(1-base, min(m.previewOff, len(plain)-base))
 	}
+}
+
+// suppressFinding inserts fallow's suppression comment above the finding's
+// line and re-runs fallow. Git makes it undoable.
+func (m *Model) suppressFinding() tea.Cmd {
+	sel := m.selected()
+	if sel == nil {
+		return nil
+	}
+	if sel.suppress == "" || sel.path == "" || sel.line <= 0 {
+		m.status = "no suppression available for this finding"
+		return nil
+	}
+	info, err := os.Stat(sel.path)
+	if err != nil {
+		m.status = "suppress: " + err.Error()
+		return nil
+	}
+	data, err := os.ReadFile(sel.path)
+	if err != nil {
+		m.status = "suppress: " + err.Error()
+		return nil
+	}
+	lines := strings.Split(string(data), "\n")
+	if sel.line > len(lines) {
+		m.status = "suppress: file changed since the report — refresh first"
+		return nil
+	}
+	target := lines[sel.line-1]
+	indent := target[:len(target)-len(strings.TrimLeft(target, " \t"))]
+	out := make([]string, 0, len(lines)+1)
+	out = append(out, lines[:sel.line-1]...)
+	out = append(out, indent+sel.suppress)
+	out = append(out, lines[sel.line-1:]...)
+	if err := os.WriteFile(sel.path, []byte(strings.Join(out, "\n")), info.Mode()); err != nil {
+		m.status = "suppress: " + err.Error()
+		return nil
+	}
+	cmd := m.refresh()
+	// set after refresh() so its "running fallow…" doesn't hide the outcome
+	m.status = fmt.Sprintf("suppressed %s:%d — verifying…", relPath(m.root, sel.path), sel.line)
+	return cmd
+}
+
+// suppressComment extracts the insertable suppression comment, if fallow
+// provided one. Never invents comments for JSON files — no comment syntax.
+func suppressComment(actions []fallow.Action, path, kind string) string {
+	for _, a := range actions {
+		if strings.HasPrefix(a.Type, "suppress") && a.Comment != "" {
+			return a.Comment
+		}
+	}
+	if strings.HasSuffix(path, ".json") || kind == "" {
+		return ""
+	}
+	return "// fallow-ignore-next-line " + kind
 }
 
 // yankPath copies the selected finding's path:line to the clipboard.
@@ -512,6 +589,7 @@ func (m *Model) rebuildGroups() {
 		leaf := row{
 			title: title, note: relPath(m.root, f.Path),
 			path: m.abs(f.Path), line: f.Line,
+			suppress: suppressComment(f.Actions, f.Path, f.Kind),
 			stats: statsFor([]kv{
 				{"Kind", f.Kind},
 				{"File", relPath(m.root, f.Path)},
@@ -523,12 +601,18 @@ func (m *Model) rebuildGroups() {
 		m.groups[tabDead][idx].children = append(m.groups[tabDead][idx].children, leaf)
 	}
 
-	// Dupes: groups are severity buckets; j/k walks the clones themselves.
-	// Every location of a clone is listed in its detail stats.
+	// Dupes: groups are severity buckets; j/k walks the clones themselves,
+	// biggest first. Every location of a clone is listed in its detail stats.
 	sevBuckets := []string{"critical", "high", "severe", "moderate", "medium", "weak", "mild", ""}
 	sevTitle := map[string]string{"": "Clones"}
 	bySev := map[string]int{}
-	for _, c := range m.report.Clones {
+	clones := make([]fallow.CloneGroup, len(m.report.Clones))
+	copy(clones, m.report.Clones)
+	sort.SliceStable(clones, func(a, b int) bool {
+		return clones[a].NumLines() > clones[b].NumLines()
+	})
+	nameSeen := map[string]int{}
+	for _, c := range clones {
 		sev := c.Severity
 		idx, ok := bySev[sev]
 		if !ok {
@@ -544,6 +628,11 @@ func (m *Model) rebuildGroups() {
 		name := c.SuggestedName
 		if name == "" {
 			name = c.Fingerprint
+		}
+		// fallow reuses suggested names across distinct clones — disambiguate
+		nameSeen[name]++
+		if n := nameSeen[name]; n > 1 {
+			name = fmt.Sprintf("%s ·%d", name, n)
 		}
 		stats := []kv{
 			{"Severity", c.Severity},
@@ -566,6 +655,7 @@ func (m *Model) rebuildGroups() {
 				title: relPath(m.root, p),
 				note:  fmt.Sprintf("%d–%d", line, lineEnd),
 				path:  m.abs(p), line: line, severity: c.Severity,
+				suppress: suppressComment(c.Actions, p, "code-duplication"),
 				stats: statsFor([]kv{
 					{"Clone", name},
 					{"Severity", c.Severity},
@@ -578,8 +668,9 @@ func (m *Model) rebuildGroups() {
 			title: name,
 			note:  fmt.Sprintf("×%d · %d lines", len(c.Instances), c.NumLines()),
 			path:  m.abs(firstPath), line: firstLine, severity: c.Severity,
-			stats: statsFor(stats),
-			locs:  locs,
+			suppress: suppressComment(c.Actions, firstPath, "code-duplication"),
+			stats:    statsFor(stats),
+			locs:     locs,
 		})
 	}
 	// order buckets worst-first

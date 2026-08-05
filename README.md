@@ -63,6 +63,8 @@ On quit, vallow prints how many findings you fixed that session.
 | `enter` | open finding in `$EDITOR` at line (on a dupe: drill into locations) |
 | `L` / `H` | enter / leave a clone's locations |
 | `[` / `]` | scroll the code preview |
+| `a` | action menu for the finding (`s` suppress · `o` open · `y` copy) |
+| `s` | suppress: insert the fallow-ignore comment above the line, re-run |
 | `y` | copy `path:line` to clipboard |
 | `/` | filter the focused panel's findings, `esc` clears |
 | `r` | re-run fallow |
