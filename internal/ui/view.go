@@ -133,7 +133,8 @@ func (m Model) viewBody() string {
 		stack = append(stack, m.areaPanel(i, listW, hi))
 	}
 	left := lipgloss.JoinVertical(lipgloss.Left, stack...)
-	detail := panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)
+	detail := panel(sDim.Render("Detail"), "", m.previewFooter(),
+		m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, sFaint)
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, detail)
 }
 
@@ -146,12 +147,14 @@ func (m Model) areaPanel(i tab, w, h int) string {
 		total += len(g.children)
 	}
 
-	title := fmt.Sprintf("%d─%s", i+1, tabNames[i])
+	// area identity color on the title; bold when focused
+	areaStyle := lipgloss.NewStyle().Foreground(cAreas[i]).Bold(focused)
+	title := areaStyle.Render(fmt.Sprintf("%d─%s", i+1, tabNames[i]))
 	if focused && m.drillTitle != "" {
-		title += " ▸ " + m.drillTitle
+		title += sDim.Render(" ▸ " + m.drillTitle)
 	}
 	if focused && m.query != "" {
-		title += fmt.Sprintf(" /%s", m.query)
+		title += sDim.Render(fmt.Sprintf(" /%s", m.query))
 	}
 	// count always shows; Health's score badge is additional, not a replacement
 	hint := fmt.Sprintf("%d", total)
@@ -169,7 +172,11 @@ func (m Model) areaPanel(i tab, w, h int) string {
 
 	// chips render in every panel so content never shifts on focus change
 	content := m.groupChipsFor(i, w-2, focused) + "\n" + m.viewListFor(i, w-2, h-3)
-	return panel(title, hint, pos, content, w, h, focused)
+	border := sFaint
+	if focused {
+		border = lipgloss.NewStyle().Foreground(cAreas[i])
+	}
+	return panel(title, hint, pos, content, w, h, border)
 }
 
 func (m Model) viewListFor(t tab, w, h int) string {
@@ -211,9 +218,11 @@ func (m Model) viewListFor(t tab, w, h int) string {
 		}
 	}
 
+	numW := len(fmt.Sprint(len(rows)))
 	var b strings.Builder
 	for i := start; i < end; i++ {
-		b.WriteString(m.renderRow(rows[i], i == cur, focused, w, noteW, maxScore))
+		ord := fmt.Sprintf("%*d", numW, i+1)
+		b.WriteString(m.renderRow(rows[i], ord, i == cur, focused, w, noteW, maxScore))
 		if i < end-1 {
 			b.WriteString("\n")
 		}
@@ -221,12 +230,13 @@ func (m Model) viewListFor(t tab, w, h int) string {
 	return b.String()
 }
 
-func (m Model) renderRow(r row, selected, focused bool, w, noteW int, maxScore float64) string {
+func (m Model) renderRow(r row, ord string, selected, focused bool, w, noteW int, maxScore float64) string {
 	note := truncate(r.note, noteW)
-	note = strings.Repeat(" ", noteW-lipgloss.Width(note)) + note // right-align in column
-	avail := w - 5 - noteW - 2
+	note = strings.Repeat(" ", max(0, noteW-lipgloss.Width(note))) + note // right-align in column
+	pre := lipgloss.Width(ord) + 4                                        // " ord ● "
+	avail := w - pre - noteW - 2
 	title := truncate(r.title, max(1, avail))
-	gap := w - 5 - lipgloss.Width(title) - noteW
+	gap := w - pre - lipgloss.Width(title) - noteW
 	if gap < 1 {
 		gap = 1
 	}
@@ -250,10 +260,10 @@ func (m Model) renderRow(r row, selected, focused bool, w, noteW int, maxScore f
 		} else {
 			dot = sel.Render(" ")
 		}
-		return sel.Render("   ") + dot +
-			sel.Width(w-4).Render(" "+title+strings.Repeat(" ", gap)+note)
+		return sel.Render(" "+ord+" ") + dot +
+			sel.Width(w-pre+1).Render(" "+title+strings.Repeat(" ", gap)+note)
 	}
-	return "   " + dot + " " + sTitle.Render(title) +
+	return " " + sFaint.Render(ord) + " " + dot + " " + sTitle.Render(title) +
 		strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)
 }
 
@@ -386,7 +396,11 @@ func (m Model) previewFooter() string {
 	if sel == nil || sel.path == "" {
 		return ""
 	}
-	return filepath.Base(sel.path)
+	name := filepath.Base(sel.path)
+	if m.previewOff != 0 {
+		return fmt.Sprintf("%s · %+d", name, m.previewOff) // scrolled away from the hit
+	}
+	return name
 }
 
 func (m Model) preview(sel *row, w, h int) string {
@@ -465,7 +479,8 @@ func (m Model) viewHelp() string {
   ?               toggle this help (esc closes)
   q, ctrl+c       quit
 `
-	return panel("Help", "", "", sTitle.Render(help), m.width, m.height-1, true)
+	return panel(lipgloss.NewStyle().Bold(true).Foreground(cAccent).Render("Help"),
+		"", "", sTitle.Render(help), m.width, m.height-1, sAccent)
 }
 
 // truncate trims s to DISPLAY width w. Runes are not columns — CJK/emoji

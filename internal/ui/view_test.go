@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -141,8 +142,9 @@ func TestNoteColumnAligned(t *testing.T) {
 	}
 	// every non-selected row must render to the exact pane width, so the
 	// right-aligned notes land in one column
-	for _, r := range rows {
-		got := lipgloss.Width(m.renderRow(r, false, true, w, noteW, 100))
+	for i, r := range rows {
+		ord := fmt.Sprintf("%d", i+1)
+		got := lipgloss.Width(m.renderRow(r, ord, false, true, w, noteW, 100))
 		if got != w {
 			t.Fatalf("row width %d != %d for %q", got, w, r.title)
 		}
@@ -156,9 +158,9 @@ func TestWideRuneNotesDoNotPanic(t *testing.T) {
 	r := row{title: "x", note: "日本語日本語", severity: "high"}
 	for w := 4; w < 40; w++ {
 		for noteW := 1; noteW < 12; noteW++ {
-			_ = m.renderRow(r, false, true, w, noteW, 0)
-			_ = m.renderRow(r, true, true, w, noteW, 0)
-			_ = m.renderRow(r, true, false, w, noteW, 0)
+			_ = m.renderRow(r, "1", false, true, w, noteW, 0)
+			_ = m.renderRow(r, "12", true, true, w, noteW, 0)
+			_ = m.renderRow(r, "123", true, false, w, noteW, 0)
 		}
 	}
 	if got := truncate("日本語", 4); lipgloss.Width(got) > 4 {

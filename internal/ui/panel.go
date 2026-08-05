@@ -12,19 +12,16 @@ import (
 //	╭─ 2─Dupes ─────────────╮
 //	│ …                     │
 //	╰──────────────── 3/41 ─╯
-func panel(title, hint, footer, content string, w, h int, focused bool) string {
+//
+// title arrives pre-styled by the caller; border carries the focus/identity
+// color.
+func panel(title, hint, footer, content string, w, h int, border lipgloss.Style) string {
 	if w < 4 || h < 2 {
 		return ""
 	}
-	border := sFaint
-	titleStyle := sDim
-	if focused {
-		border = sAccent
-		titleStyle = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
-	}
 	innerW, innerH := w-2, h-2
 
-	titleSeg := " " + titleStyle.Render(title) + " "
+	titleSeg := " " + title + " "
 	if hint != "" {
 		titleSeg += sDim.Render(hint) + " "
 	}

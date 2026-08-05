@@ -29,6 +29,11 @@ type Theme struct {
 	Func    string
 	Tag     string
 	Const   string
+
+	// area identity colors: Dead Code / Dupes / Health panels
+	AreaDead   string
+	AreaDupes  string
+	AreaHealth string
 }
 
 var themes = map[string]Theme{
@@ -52,6 +57,10 @@ var themes = map[string]Theme{
 		Func:    "#000080", // → blue
 		Tag:     "#008080", // → cyan
 		Const:   "#808000", // → yellow
+
+		AreaDead:   "3", // yellow
+		AreaDupes:  "5", // magenta
+		AreaHealth: "6", // cyan
 	},
 	// palette from nightingale.nvim (lua/nightingale/colors.lua)
 	"nightingale": {
@@ -70,6 +79,10 @@ var themes = map[string]Theme{
 		Func:    "#85a8da", // blue
 		Tag:     "#769acc", // blue2
 		Const:   "#f5a284", // orange
+
+		AreaDead:   "#f5a284", // orange
+		AreaDupes:  "#a584c0", // purple
+		AreaHealth: "#89c471", // green2
 	},
 	"github-dark": {
 		Accent:  "#58a6ff",
@@ -87,6 +100,10 @@ var themes = map[string]Theme{
 		Func:    "#d2a8ff",
 		Tag:     "#7ee787",
 		Const:   "#79c0ff",
+
+		AreaDead:   "#db6d28", // gh orange
+		AreaDupes:  "#d2a8ff", // purple
+		AreaHealth: "#7ee787", // green
 	},
 }
 
@@ -118,6 +135,8 @@ func init() { apply(themes[defaultTheme]) }
 var (
 	cAccent, cSel, cOnSel, cText, cDim, cFaint, cSurface, cGood, cWarn, cBad lipgloss.Color
 
+	cAreas [3]lipgloss.Color // Dead Code, Dupes, Health identity colors
+
 	sTabActive, sTab, sTitle, sHeader, sDim, sFaint, sAccent, sGood, sWarn, sBad,
 	sSelected, sSelectedHdr, sTableKey, sTableVal, sTableBox, sKeycap, sKeyDesc,
 	sHitLine lipgloss.Style
@@ -134,6 +153,11 @@ func apply(t Theme) {
 	cGood = lipgloss.Color(t.Good)
 	cWarn = lipgloss.Color(t.Warn)
 	cBad = lipgloss.Color(t.Bad)
+	cAreas = [3]lipgloss.Color{
+		lipgloss.Color(t.AreaDead),
+		lipgloss.Color(t.AreaDupes),
+		lipgloss.Color(t.AreaHealth),
+	}
 
 	sTabActive = lipgloss.NewStyle().Bold(true).Foreground(cOnSel).Background(cSel).Padding(0, 1)
 	sTab = lipgloss.NewStyle().Foreground(cDim).Padding(0, 1)
