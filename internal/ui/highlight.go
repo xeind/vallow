@@ -1,12 +1,53 @@
 package ui
 
 import (
+	"os"
 	"strings"
+	"time"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/formatters"
 	"github.com/alecthomas/chroma/v2/lexers"
 )
+
+// fileCache memoizes the loaded + highlighted preview per file. View() runs
+// on every keystroke; without this, each j/k press re-reads the file and
+// re-tokenizes it whole.
+type fileEntry struct {
+	mtime  time.Time
+	plain  []string
+	styled []string
+}
+
+var fileCache = map[string]*fileEntry{}
+
+// loadFile returns normalized plain and syntax-highlighted lines for path,
+// cached until the file's mtime changes.
+func loadFile(path string) (plain, styled []string, err error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if e, ok := fileCache[path]; ok && e.mtime.Equal(info.ModTime()) {
+		return e.plain, e.styled, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	// normalize CRLF: a stray \r written into a panel row resets the terminal
+	// cursor and the padding overwrites the border
+	src := strings.ReplaceAll(string(data), "\r\n", "\n")
+	src = strings.ReplaceAll(src, "\r", "")
+	src = strings.ReplaceAll(src, "\t", "    ")
+	e := &fileEntry{
+		mtime:  info.ModTime(),
+		plain:  strings.Split(src, "\n"),
+		styled: highlightLines(path, src),
+	}
+	fileCache[path] = e
+	return e.plain, e.styled, nil
+}
 
 // vallowStyle maps chroma tokens onto the active theme (set by theme.apply)
 // so the code preview and the UI chrome always match.

@@ -304,10 +304,9 @@ func (m *Model) scrollPreview(delta int) {
 		return
 	}
 	m.previewOff += delta
-	if data, err := os.ReadFile(sel.path); err == nil {
-		lines := strings.Count(string(data), "\n") + 1
+	if plain, _, err := loadFile(sel.path); err == nil {
 		base := max(sel.line, 1)
-		m.previewOff = max(1-base, min(m.previewOff, lines-base))
+		m.previewOff = max(1-base, min(m.previewOff, len(plain)-base))
 	}
 }
 

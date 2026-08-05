@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -394,17 +393,10 @@ func (m Model) preview(sel *row, w, h int) string {
 	if sel.path == "" || h < 3 {
 		return ""
 	}
-	data, err := os.ReadFile(sel.path)
+	plain, styled, err := loadFile(sel.path)
 	if err != nil {
 		return sFaint.Render("cannot read " + filepath.Base(sel.path))
 	}
-	// normalize CRLF: a stray \r written into a panel row resets the terminal
-	// cursor and the padding overwrites the border
-	src := strings.ReplaceAll(string(data), "\r\n", "\n")
-	src = strings.ReplaceAll(src, "\r", "")
-	src = strings.ReplaceAll(src, "\t", "    ")
-	styled := highlightLines(sel.path, src)
-	plain := strings.Split(src, "\n")
 
 	hit := max(sel.line, 1)
 	if hit > len(plain) {
