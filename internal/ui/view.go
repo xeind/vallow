@@ -115,8 +115,8 @@ func (m Model) viewBody() string {
 			sDim.Render("terminal too small — need at least 40×13"))
 	}
 
-	// lazygit proportions: side column ~1/3, main panel the rest
-	listW := max(m.width*30/100, min(m.width*40/100, 46))
+	// even split: area panels left, Detail right
+	listW := m.width / 2
 	detailW := m.width - listW
 
 	// equal thirds, independent of focus — panels never resize on switch,
