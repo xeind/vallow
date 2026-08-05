@@ -1,0 +1,322 @@
+{
+ "kind": "combined",
+ "schema_version": 7,
+ "version": "3.3.0",
+ "elapsed_ms": 41,
+ "check": {
+  "test_only_dependencies": [
+   {
+    "package_name": "@astrojs/mdx",
+    "path": "package.json",
+    "line": 58,
+    "actions": [
+     {
+      "type": "move-to-dev",
+      "auto_fixable": false,
+      "description": "Move to devDependencies (only test files import this)",
+      "note": "Only test files import this package so it does not need to be a production dependency"
+     },
+     {
+      "type": "add-to-config",
+      "auto_fixable": false,
+      "description": "Add \"@astrojs/mdx\" to ignoreDependencies in fallow config",
+      "config_key": "ignoreDependencies",
+      "value": "@astrojs/mdx",
+      "value_schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json#/properties/ignoreDependencies/items"
+     }
+    ]
+   }
+  ]
+ },
+ "dupes": {
+  "clone_groups": [
+   {
+    "instances": [
+     {
+      "file": "src/components/Footer.astro",
+      "start_line": 99,
+      "end_line": 122,
+      "start_col": 13,
+      "end_col": 5
+     },
+     {
+      "file": "src/pages/design.astro",
+      "start_line": 131,
+      "end_line": 154,
+      "start_col": 74,
+      "end_col": 7
+     }
+    ],
+    "token_count": 98,
+    "line_count": 24,
+    "fingerprint": "dup:c748a04e",
+    "suggested_name": "span",
+    "actions": [
+     {
+      "type": "extract-shared",
+      "auto_fixable": false,
+      "description": "Extract duplicated code (24 lines, 2 instances) into a shared function"
+     },
+     {
+      "type": "suppress-line",
+      "auto_fixable": false,
+      "description": "Suppress with an inline comment above the duplicated code",
+      "comment": "// fallow-ignore-next-line code-duplication"
+     }
+    ]
+   },
+   {
+    "instances": [
+     {
+      "file": "src/components/blog/PullQuoteCard.tsx",
+      "start_line": 51,
+      "end_line": 94,
+      "start_col": 4,
+      "end_col": 20
+     },
+     {
+      "file": "src/components/hero/HeroSection.tsx",
+      "start_line": 46,
+      "end_line": 92,
+      "start_col": 6,
+      "end_col": 20
+     }
+    ],
+    "token_count": 108,
+    "line_count": 47,
+    "fingerprint": "dup:0a94ada5",
+    "actions": [
+     {
+      "type": "extract-shared",
+      "auto_fixable": false,
+      "description": "Extract duplicated code (47 lines, 2 instances) into a shared function"
+     },
+     {
+      "type": "suppress-line",
+      "auto_fixable": false,
+      "description": "Suppress with an inline comment above the duplicated code",
+      "comment": "// fallow-ignore-next-line code-duplication"
+     }
+    ]
+   }
+  ]
+ },
+ "health": {
+  "findings": [
+   {
+    "path": "public/edge-glow.js",
+    "name": "updateEntry",
+    "line": 96,
+    "col": 2,
+    "cyclomatic": 20,
+    "cognitive": 21,
+    "line_count": 94,
+    "param_count": 1,
+    "exceeded": "cognitive_crap",
+    "severity": "critical",
+    "crap": 420.0,
+    "coverage_tier": "none",
+    "coverage_source": "estimated",
+    "actions": [
+     {
+      "type": "add-tests",
+      "auto_fixable": false,
+      "description": "Add test coverage for `updateEntry` to lower its CRAP score (coverage reduces risk even without refactoring)",
+      "note": "CRAP = CC^2 * (1 - cov/100)^3 + CC; higher coverage is the fastest way to bring CRAP under threshold"
+     },
+     {
+      "type": "refactor-function",
+      "auto_fixable": false,
+      "description": "Refactor `updateEntry` to reduce complexity (extract helper functions, simplify branching)",
+      "note": "Consider splitting into smaller functions with single responsibilities"
+     },
+     {
+      "type": "suppress-line",
+      "auto_fixable": false,
+      "description": "Suppress with an inline comment above the function declaration",
+      "comment": "// fallow-ignore-next-line complexity",
+      "placement": "above-function-declaration"
+     }
+    ]
+   },
+   {
+    "path": "src/components/sections/ProjectGrid.tsx",
+    "name": "ProjectGrid",
+    "line": 127,
+    "col": 15,
+    "cyclomatic": 19,
+    "cognitive": 32,
+    "line_count": 454,
+    "param_count": 0,
+    "react_hook_count": 17,
+    "react_jsx_max_depth": 11,
+    "react_hook_profile": {
+     "state": 2,
+     "effect": 3,
+     "memo": 0,
+     "callback": 5,
+     "custom": 7,
+     "max_effect_dep_arity": 2
+    },
+    "exceeded": "cognitive_crap",
+    "severity": "critical",
+    "crap": 380.0,
+    "coverage_tier": "none",
+    "coverage_source": "estimated",
+    "actions": [
+     {
+      "type": "add-tests",
+      "auto_fixable": false,
+      "description": "Add test coverage for `ProjectGrid` to lower its CRAP score (coverage reduces risk even without refactoring)",
+      "note": "CRAP = CC^2 * (1 - cov/100)^3 + CC; higher coverage is the fastest way to bring CRAP under threshold"
+     },
+     {
+      "type": "refactor-function",
+      "auto_fixable": false,
+      "description": "Refactor `ProjectGrid` to reduce complexity (extract helper functions, simplify branching)",
+      "note": "Consider splitting into smaller functions with single responsibilities"
+     },
+     {
+      "type": "suppress-line",
+      "auto_fixable": false,
+      "description": "Suppress with an inline comment above the function declaration",
+      "comment": "// fallow-ignore-next-line complexity",
+      "placement": "above-function-declaration"
+     }
+    ]
+   }
+  ],
+  "hotspots": [
+   {
+    "path": "src/components/sections/ProjectGrid.tsx",
+    "score": 46.7,
+    "commits": 28,
+    "weighted_commits": 24.34,
+    "lines_added": 1433,
+    "lines_deleted": 853,
+    "complexity_density": 0.14,
+    "fan_in": 1,
+    "trend": "accelerating",
+    "actions": [
+     {
+      "type": "refactor-file",
+      "auto_fixable": false,
+      "description": "Refactor `src/components/sections/ProjectGrid.tsx`, high complexity combined with frequent changes makes this a maintenance risk",
+      "note": "Prioritize extracting complex functions, adding tests, or splitting the module"
+     },
+     {
+      "type": "add-tests",
+      "auto_fixable": false,
+      "description": "Add test coverage for `src/components/sections/ProjectGrid.tsx` to reduce change risk",
+      "note": "Frequently changed complex files benefit most from comprehensive test coverage"
+     }
+    ]
+   },
+   {
+    "path": "public/blog-lightbox.js",
+    "score": 24.2,
+    "commits": 10,
+    "weighted_commits": 8.83,
+    "lines_added": 431,
+    "lines_deleted": 103,
+    "complexity_density": 0.2,
+    "fan_in": 0,
+    "trend": "cooling",
+    "actions": [
+     {
+      "type": "refactor-file",
+      "auto_fixable": false,
+      "description": "Refactor `public/blog-lightbox.js`, high complexity combined with frequent changes makes this a maintenance risk",
+      "note": "Prioritize extracting complex functions, adding tests, or splitting the module"
+     },
+     {
+      "type": "add-tests",
+      "auto_fixable": false,
+      "description": "Add test coverage for `public/blog-lightbox.js` to reduce change risk",
+      "note": "Frequently changed complex files benefit most from comprehensive test coverage"
+     }
+    ]
+   }
+  ],
+  "targets": [
+   {
+    "path": "src/components/sections/ProjectGrid.tsx",
+    "priority": 28.4,
+    "efficiency": 9.5,
+    "recommendation": "Extract ProjectGrid (cognitive: 32) in 581-LOC file into smaller functions",
+    "category": "extract_complex_functions",
+    "effort": "high",
+    "confidence": "high",
+    "factors": [
+     {
+      "metric": "fan_out",
+      "value": 13.0,
+      "threshold": 5.0,
+      "detail": "imports 13 modules"
+     },
+     {
+      "metric": "hotspot_score",
+      "value": 46.7,
+      "threshold": 30.0,
+      "detail": "hotspot score 47 (28 commits, accelerating trend)"
+     },
+     {
+      "metric": "cognitive_complexity",
+      "value": 32.0,
+      "threshold": 30.0,
+      "detail": "ProjectGrid has cognitive complexity 32"
+     },
+     {
+      "metric": "crap_max",
+      "value": 380.0,
+      "threshold": 30.0,
+      "detail": "2 functions with untested complexity risk"
+     }
+    ],
+    "evidence": {
+     "complex_functions": [
+      {
+       "name": "ProjectGrid",
+       "line": 127,
+       "cognitive": 32
+      }
+     ],
+     "direct_callers": [
+      {
+       "path": "src/pages/index.astro",
+       "symbols": [
+        {
+         "imported": "default",
+         "local": "ProjectGrid",
+         "type_only": false
+        }
+       ]
+      }
+     ],
+     "clone_siblings": [
+      {
+       "path": "src/components/design/GridIterations.tsx",
+       "start_line": 148,
+       "end_line": 178,
+       "fingerprint": "dup:3f6808b6"
+      }
+     ]
+    },
+    "actions": [
+     {
+      "type": "apply-refactoring",
+      "auto_fixable": false,
+      "description": "Extract ProjectGrid (cognitive: 32) in 581-LOC file into smaller functions",
+      "category": "extract_complex_functions"
+     },
+     {
+      "type": "suppress-line",
+      "auto_fixable": false,
+      "description": "Suppress the underlying complexity finding",
+      "comment": "// fallow-ignore-next-line complexity"
+     }
+    ]
+   }
+  ]
+ }
+}

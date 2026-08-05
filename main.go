@@ -1,0 +1,45 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/xeind/vallow/internal/fallow"
+	"github.com/xeind/vallow/internal/ui"
+)
+
+func main() {
+	root := flag.String("root", ".", "project root to analyze")
+	cmd := flag.String("fallow", "fallow", "fallow executable")
+	input := flag.String("input", "", "read a saved fallow JSON report instead of running fallow")
+	flag.Parse()
+
+	if abs, err := filepath.Abs(*root); err == nil {
+		*root = abs
+	}
+
+	var (
+		report *fallow.Report
+		err    error
+	)
+	if *input != "" {
+		report, err = fallow.LoadFile(*input)
+	} else {
+		fmt.Fprintln(os.Stderr, "running fallow…")
+		report, err = fallow.Run(*cmd, *root, flag.Args())
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vallow:", err)
+		os.Exit(1)
+	}
+
+	m := ui.New(*root, *cmd, flag.Args(), report)
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "vallow:", err)
+		os.Exit(1)
+	}
+}

@@ -1,0 +1,62 @@
+package ui
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/xeind/vallow/internal/fallow"
+)
+
+func loadFixture(t *testing.T) *fallow.Report {
+	t.Helper()
+	data, err := os.ReadFile("../fallow/testdata/combined-v3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := fallow.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func press(m tea.Model, key string) tea.Model {
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	return next
+}
+
+func TestViewRendersTabsAndFindings(t *testing.T) {
+	var m tea.Model = New("/Users/xein/dev/xeind.net", "fallow", nil, loadFixture(t))
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+
+	out := m.View()
+	for _, want := range []string{"Dead Code", "Dupes", "Health", "@astrojs/mdx"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("view missing %q", want)
+		}
+	}
+
+	// switch to Dupes: clone name and preview should render
+	m = press(m, "2")
+	out = m.View()
+	if !strings.Contains(out, "×2") && !strings.Contains(out, "lines") {
+		t.Errorf("dupes tab missing clone info:\n%s", out)
+	}
+
+	// health tab
+	m = press(m, "3")
+	out = m.View()
+	if !strings.Contains(out, "complexity") {
+		t.Errorf("health tab missing complexity rows")
+	}
+
+	// navigation must not panic on empty filter results
+	m = press(m, "/")
+	m = press(m, "zzzznothing")
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = press(m, "j")
+	_ = m.View()
+}
