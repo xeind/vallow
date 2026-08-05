@@ -2,19 +2,32 @@ package ui
 
 import "github.com/charmbracelet/lipgloss"
 
-// Posting-style semantic palette: one accent for focus/cursor, a primary for
-// structure, surface for raised elements. Terminal bg stays untouched.
+// One palette, used by both the UI chrome and the chroma code style
+// (highlight.go) so the whole app reads as a single theme.
+const (
+	hexAccent  = "#FF5F1F" // focus, cursor, active tab, keywords
+	hexPrimary = "#4E78C4" // group headers, structure, numbers/constants
+	hexOnAcc   = "#14100C" // text on accent bg
+	hexText    = "#D8D8D8"
+	hexDim     = "#6B6B6B"
+	hexFaint   = "#3A3A3A"
+	hexSurface = "#23272F" // raised rows, tables
+	hexGood    = "#7FB069" // success, strings
+	hexWarn    = "#E6B450" // warnings, types/attributes
+	hexBad     = "#E05252"
+)
+
 var (
-	cAccent  = lipgloss.Color("#FF5F1F") // focus, cursor, active tab
-	cPrimary = lipgloss.Color("#4E78C4") // group headers, structure
-	cOnAcc   = lipgloss.Color("#14100C") // text on accent bg
-	cText    = lipgloss.Color("#D8D8D8")
-	cDim     = lipgloss.Color("#6B6B6B")
-	cFaint   = lipgloss.Color("#3A3A3A")
-	cSurface = lipgloss.Color("#23272F") // raised rows, tables
-	cGood    = lipgloss.Color("#7FB069")
-	cWarn    = lipgloss.Color("#E6B450")
-	cBad     = lipgloss.Color("#E05252")
+	cAccent  = lipgloss.Color(hexAccent)
+	cPrimary = lipgloss.Color(hexPrimary)
+	cOnAcc   = lipgloss.Color(hexOnAcc)
+	cText    = lipgloss.Color(hexText)
+	cDim     = lipgloss.Color(hexDim)
+	cFaint   = lipgloss.Color(hexFaint)
+	cSurface = lipgloss.Color(hexSurface)
+	cGood    = lipgloss.Color(hexGood)
+	cWarn    = lipgloss.Color(hexWarn)
+	cBad     = lipgloss.Color(hexBad)
 
 	sTabActive = lipgloss.NewStyle().Bold(true).
 			Foreground(cOnAcc).Background(cAccent).Padding(0, 1)
@@ -35,8 +48,10 @@ var (
 	sSelectedHdr = lipgloss.NewStyle().Bold(true).
 			Foreground(cText).Background(cSurface)
 
-	sTableKey = lipgloss.NewStyle().Foreground(cDim).Width(12)
-	sTableVal = lipgloss.NewStyle().Foreground(cText)
+	// nested styles must carry the surface bg themselves — lipgloss does not
+	// propagate the box bg into pre-styled substrings
+	sTableKey = lipgloss.NewStyle().Foreground(cDim).Background(cSurface).Width(12)
+	sTableVal = lipgloss.NewStyle().Foreground(cText).Background(cSurface)
 	sTableBox = lipgloss.NewStyle().Background(cSurface).Padding(0, 1)
 
 	sKeycap  = lipgloss.NewStyle().Foreground(cAccent)

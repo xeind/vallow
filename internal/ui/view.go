@@ -180,15 +180,19 @@ func (m Model) viewStats(sel *row, w int) string {
 		return ""
 	}
 	var lines []string
+	maxW := 0
 	for _, p := range sel.stats {
 		val := p.v
 		style := sTableVal
 		if p.k == "Severity" || p.k == "Exceeded" {
-			style = severityStyle(strings.ToLower(val)).Bold(true)
+			style = severityStyle(strings.ToLower(val)).Bold(true).Background(cSurface)
 		}
-		lines = append(lines, sTableKey.Render(p.k)+style.Render(truncate(val, w-16)))
+		line := sTableKey.Render(p.k) + style.Render(truncate(val, w-16))
+		maxW = max(maxW, lipgloss.Width(line))
+		lines = append(lines, line)
 	}
-	return sTableBox.Render(strings.Join(lines, "\n"))
+	// fixed width so the surface bg forms a clean rectangle, not a ragged edge
+	return sTableBox.Width(min(w, maxW+2)).Render(strings.Join(lines, "\n"))
 }
 
 func (m Model) previewFooter() string {
