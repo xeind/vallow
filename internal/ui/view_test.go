@@ -34,7 +34,7 @@ func TestViewRendersPanesAndFindings(t *testing.T) {
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 
 	out := m.View()
-	for _, want := range []string{"Dead Code", "Dupes", "Health", "h / l", "Detail", "@astrojs/mdx"} {
+	for _, want := range []string{"Dead Code", "Dupes", "Health", "h/l", "Detail", "@astrojs/mdx"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("view missing %q", want)
 		}

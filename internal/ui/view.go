@@ -17,60 +17,20 @@ func (m Model) View() string {
 		return "loading…"
 	}
 	return lipgloss.JoinVertical(lipgloss.Left,
-		m.viewTabs(),
-		m.viewGroupsRow(),
 		m.viewBody(),
 		m.viewFooter(),
 	)
 }
 
-func (m Model) viewTabs() string {
-	var tabs []string
-	for i := tab(0); i < tabCount; i++ {
-		total := 0
-		for _, g := range m.groups[i] {
-			total += len(g.children)
-		}
-		label := fmt.Sprintf("%s %d", tabNames[i], total)
-		if i == m.active {
-			tabs = append(tabs, sTabActive.Render(label))
-		} else {
-			tabs = append(tabs, sTab.Render(label))
-		}
-	}
-	left := " " + lipgloss.JoinHorizontal(lipgloss.Top, tabs...) +
-		"  " + sDim.Render("tab · 1-3")
-
-	right := ""
-	if m.report != nil && m.report.Score != nil {
-		s := m.report.Score
-		style := sGood
-		if s.Score < 80 {
-			style = sWarn
-		}
-		if s.Score < 60 {
-			style = sBad
-		}
-		right = style.Render(fmt.Sprintf("● health %d %s", s.Score, s.Grade))
-	}
-	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 1
-	if gap < 1 {
-		gap = 1
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
-
-// viewGroupsRow renders the second tab row: one chip per group, chained under
-// the analysis tabs, with its controls hinted after.
-func (m Model) viewGroupsRow() string {
+// groupChips renders the group selector line inside the expanded panel,
+// windowed so the active chip is always visible.
+func (m Model) groupChips(avail int) string {
 	gs := m.groups[m.active]
 	if len(gs) == 0 {
-		return " " + sDim.Render("no groups")
+		return sDim.Render(" no groups")
 	}
 	cur := min(m.gcursor[m.active], len(gs)-1)
-
-	hintW := lipgloss.Width("  h / l")
-	avail := m.width - 1 - hintW
+	avail -= lipgloss.Width("  h/l")
 
 	chips := make([]string, len(gs))
 	for i, g := range gs {
@@ -81,8 +41,6 @@ func (m Model) viewGroupsRow() string {
 			chips[i] = sTab.Render(g.title+" ") + groupSeverityStyle(g).Render(count) + " "
 		}
 	}
-
-	// window the chips so the active one is always visible
 	start := 0
 	widthFrom := func(s int) int {
 		w := 0
@@ -95,7 +53,6 @@ func (m Model) viewGroupsRow() string {
 		start++
 	}
 	var b strings.Builder
-	b.WriteString(" ")
 	if start > 0 {
 		b.WriteString(sDim.Render("… "))
 	}
@@ -106,17 +63,57 @@ func (m Model) viewGroupsRow() string {
 		}
 		b.WriteString(chips[i])
 	}
-	b.WriteString("  " + sDim.Render("h / l"))
+	b.WriteString("  " + sDim.Render("h/l"))
 	return b.String()
 }
 
+func (m Model) healthBadge() string {
+	if m.report == nil || m.report.Score == nil {
+		return ""
+	}
+	s := m.report.Score
+	style := sGood
+	if s.Score < 80 {
+		style = sWarn
+	}
+	if s.Score < 60 {
+		style = sBad
+	}
+	return style.Render(fmt.Sprintf("● %d %s", s.Score, s.Grade))
+}
+
+// collapsedBar is a one-line stand-in for an unfocused area panel:
+// ─ 2 Dupes ──────────────── 247 ─
+func (m Model) collapsedBar(i tab, w int) string {
+	total := 0
+	for _, g := range m.groups[i] {
+		total += len(g.children)
+	}
+	label := fmt.Sprintf("%d %s", i+1, tabNames[i])
+	right := fmt.Sprintf("%d", total)
+	if i == tabHealth {
+		if badge := m.healthBadge(); badge != "" {
+			right = badge
+		}
+	}
+	fill := w - lipgloss.Width(label) - lipgloss.Width(right) - 6
+	if fill < 1 {
+		fill = 1
+	}
+	return sFaint.Render("─ ") + sDim.Render(label) + " " +
+		sFaint.Render(strings.Repeat("─", fill)) + " " + right + sFaint.Render(" ─")
+}
+
+// viewBody stacks the three area panels lazygit-style: the active area is a
+// full panel, the others collapse to one-line bars. Detail sits right.
 func (m Model) viewBody() string {
 	if m.showHelp {
 		return m.viewHelp()
 	}
-	bodyH := m.height - 3 // tabs + groups row + footer
+	bodyH := m.height - 1 // footer
+	expandedH := bodyH - (int(tabCount) - 1)
 
-	// size the findings pane to its content: widest row wins, clamped to
+	// size the findings column to its content: widest row wins, clamped to
 	// 30%..50% of the terminal. Detail takes the rest.
 	need := 0
 	for _, r := range m.visibleRows() {
@@ -131,21 +128,34 @@ func (m Model) viewBody() string {
 	if len(rows) > 0 {
 		pos = fmt.Sprintf("%d/%d", min(m.cursor[m.active], len(rows)-1)+1, len(rows))
 	}
-	listTitle := "Findings"
-	if g := m.activeGroup(); g != nil {
-		listTitle = g.title
-	}
+	title := fmt.Sprintf("%d %s", m.active+1, tabNames[m.active])
 	if m.drillTitle != "" {
-		listTitle += " ▸ " + m.drillTitle
+		title += " ▸ " + m.drillTitle
 	}
 	if m.query != "" {
-		listTitle += fmt.Sprintf(" /%s", m.query)
+		title += fmt.Sprintf(" /%s", m.query)
+	}
+	hint := ""
+	if m.active == tabHealth {
+		if badge := m.healthBadge(); badge != "" {
+			hint = badge
+		}
 	}
 
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		panel(listTitle, "", pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true),
-		panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
-	)
+	content := m.groupChips(listW-2) + "\n" + m.viewList(listW-2, expandedH-3)
+	expanded := panel(title, hint, pos, content, listW, expandedH, true)
+
+	var stack []string
+	for i := tab(0); i < tabCount; i++ {
+		if i == m.active {
+			stack = append(stack, expanded)
+		} else {
+			stack = append(stack, m.collapsedBar(i, listW))
+		}
+	}
+	left := lipgloss.JoinVertical(lipgloss.Left, stack...)
+	detail := panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false)
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, detail)
 }
 
 func (m Model) viewList(w, h int) string {
@@ -423,7 +433,7 @@ func (m Model) viewHelp() string {
   ?               toggle this help
   q               quit
 `
-	return panel("Help", "", "", sTitle.Render(help), m.width, m.height-3, true)
+	return panel("Help", "", "", sTitle.Render(help), m.width, m.height-1, true)
 }
 
 func truncate(s string, w int) string {
