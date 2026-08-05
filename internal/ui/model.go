@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -341,35 +342,64 @@ func (m *Model) rebuildGroups() {
 		m.groups[tabDead][idx].children = append(m.groups[tabDead][idx].children, leaf)
 	}
 
-	// Dupes: one group per clone; instances are the findings.
+	// Dupes: groups are severity buckets; j/k walks the clones themselves.
+	// Every location of a clone is listed in its detail stats.
+	sevBuckets := []string{"critical", "high", "severe", "moderate", "medium", "weak", "mild", ""}
+	sevTitle := map[string]string{"": "Clones"}
+	bySev := map[string]int{}
 	for _, c := range m.report.Clones {
+		sev := c.Severity
+		idx, ok := bySev[sev]
+		if !ok {
+			title := sevTitle[sev]
+			if title == "" {
+				title = strings.ToUpper(sev[:1]) + sev[1:]
+			}
+			idx = len(m.groups[tabDupes])
+			bySev[sev] = idx
+			m.groups[tabDupes] = append(m.groups[tabDupes],
+				group{id: "sev-" + sev, title: title, severity: sev})
+		}
 		name := c.SuggestedName
 		if name == "" {
 			name = c.Fingerprint
 		}
-		g := group{
-			id:       c.Fingerprint,
-			title:    name,
-			severity: c.Severity,
+		stats := []kv{
+			{"Severity", c.Severity},
+			{"Lines", itoa(c.NumLines())},
+			{"Tokens", itoa(max(c.TokenCount, c.Tokens))},
 		}
-		for _, inst := range c.Instances {
+		var firstPath string
+		var firstLine int
+		for i, inst := range c.Instances {
 			p, line, lineEnd := inst.Norm()
-			g.children = append(g.children, row{
-				title: relPath(m.root, p),
-				note:  fmt.Sprintf("%d–%d", line, lineEnd),
-				path:  m.abs(p), line: line, severity: c.Severity,
-				stats: statsFor([]kv{
-					{"Clone", name},
-					{"Severity", c.Severity},
-					{"Instances", itoa(len(c.Instances))},
-					{"Lines", itoa(c.NumLines())},
-					{"Tokens", itoa(max(c.TokenCount, c.Tokens))},
-					{"Range", fmt.Sprintf("%d–%d", line, lineEnd)},
-				}),
+			if i == 0 {
+				firstPath, firstLine = p, line
+			}
+			stats = append(stats, kv{
+				fmt.Sprintf("Loc %d", i+1),
+				fmt.Sprintf("%s:%d–%d", relPath(m.root, p), line, lineEnd),
 			})
 		}
-		m.groups[tabDupes] = append(m.groups[tabDupes], g)
+		m.groups[tabDupes][idx].children = append(m.groups[tabDupes][idx].children, row{
+			title: name,
+			note:  fmt.Sprintf("×%d · %dL", len(c.Instances), c.NumLines()),
+			path:  m.abs(firstPath), line: firstLine, severity: c.Severity,
+			stats: statsFor(stats),
+		})
 	}
+	// order buckets worst-first
+	sort.SliceStable(m.groups[tabDupes], func(a, b int) bool {
+		rank := func(id string) int {
+			for i, s := range sevBuckets {
+				if id == "sev-"+s {
+					return i
+				}
+			}
+			return len(sevBuckets)
+		}
+		return rank(m.groups[tabDupes][a].id) < rank(m.groups[tabDupes][b].id)
+	})
 
 	// Health: fixed groups.
 	comp := group{id: "complexity", title: "Complex Functions"}
