@@ -8,28 +8,32 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 )
 
-// vallowStyle maps chroma tokens onto the app palette (theme.go) so the code
-// preview and the UI chrome share one theme.
-var vallowStyle = chroma.MustNewStyle("vallow", chroma.StyleEntries{
-	chroma.Text:              hexText,
-	chroma.Error:             hexBad,
-	chroma.Comment:           "italic " + hexDim,
-	chroma.Keyword:           hexKeyword,
-	chroma.Operator:          hexKeyword,
-	chroma.Punctuation:       hexText,
-	chroma.Name:              hexText,
-	chroma.NameTag:           hexTag,
-	chroma.NameAttribute:     hexConst,
-	chroma.NameFunction:      hexFunc,
-	chroma.NameClass:         hexFunc,
-	chroma.NameBuiltin:       hexConst,
-	chroma.NameConstant:      hexConst,
-	chroma.LiteralString:     hexString,
-	chroma.LiteralNumber:     hexConst,
-	chroma.GenericDeleted:    hexBad,
-	chroma.GenericInserted:   hexGood,
-	chroma.GenericSubheading: hexDim,
-})
+// vallowStyle maps chroma tokens onto the active theme (set by theme.apply)
+// so the code preview and the UI chrome always match.
+var vallowStyle *chroma.Style
+
+func buildChromaStyle(t Theme) *chroma.Style {
+	return chroma.MustNewStyle("vallow", chroma.StyleEntries{
+		chroma.Text:              t.Text,
+		chroma.Error:             t.Bad,
+		chroma.Comment:           "italic " + t.Dim,
+		chroma.Keyword:           t.Keyword,
+		chroma.Operator:          t.Keyword,
+		chroma.Punctuation:       t.Text,
+		chroma.Name:              t.Text,
+		chroma.NameTag:           t.Tag,
+		chroma.NameAttribute:     t.Const,
+		chroma.NameFunction:      t.Func,
+		chroma.NameClass:         t.Func,
+		chroma.NameBuiltin:       t.Const,
+		chroma.NameConstant:      t.Const,
+		chroma.LiteralString:     t.String,
+		chroma.LiteralNumber:     t.Const,
+		chroma.GenericDeleted:    t.Bad,
+		chroma.GenericInserted:   t.Good,
+		chroma.GenericSubheading: t.Dim,
+	})
+}
 
 // highlightLines syntax-highlights source for the given filename and returns
 // one ANSI-styled string per input line. Falls back to plain text.

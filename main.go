@@ -16,7 +16,17 @@ func main() {
 	root := flag.String("root", ".", "project root to analyze")
 	cmd := flag.String("fallow", "fallow", "fallow executable")
 	input := flag.String("input", "", "read a saved fallow JSON report instead of running fallow")
+	themeDefault := os.Getenv("VALLOW_THEME")
+	if themeDefault == "" {
+		themeDefault = "nightingale"
+	}
+	theme := flag.String("theme", themeDefault, "color theme (nightingale, github-dark)")
 	flag.Parse()
+
+	if err := ui.SetTheme(*theme); err != nil {
+		fmt.Fprintln(os.Stderr, "vallow:", err)
+		os.Exit(1)
+	}
 
 	if abs, err := filepath.Abs(*root); err == nil {
 		*root = abs

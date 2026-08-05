@@ -15,6 +15,17 @@ vallow --input report.json   # view a saved `fallow --format json` report
 
 Extra args after the flags pass through to fallow: `vallow --root . -- --production`.
 
+## Themes
+
+```sh
+vallow --theme nightingale    # default — palette from nightingale.nvim
+vallow --theme github-dark
+export VALLOW_THEME=github-dark   # or set a default
+```
+
+Themes live in `internal/ui/theme.go` — one struct of hex values covering UI
+chrome and syntax highlighting. Add a theme by adding an entry to the map.
+
 ## Keys
 
 | Key | Action |

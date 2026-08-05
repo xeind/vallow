@@ -1,59 +1,132 @@
 package ui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"fmt"
+	"sort"
 
-// GitHub Dark (default) palette — UI chrome and the chroma code style
-// (highlight.go) both draw from these constants.
-const (
-	hexAccent  = "#58a6ff" // focus, headers, active borders
-	hexSel     = "#1f6feb" // selection background
-	hexOnSel   = "#ffffff"
-	hexText    = "#e6edf3"
-	hexDim     = "#8b949e"
-	hexFaint   = "#30363d"
-	hexSurface = "#161b22" // raised rows, tables
-	hexGood    = "#3fb950"
-	hexWarn    = "#d29922"
-	hexBad     = "#f85149"
-
-	// syntax (GitHub Dark scale)
-	hexKeyword = "#ff7b72"
-	hexString  = "#a5d6ff"
-	hexFunc    = "#d2a8ff"
-	hexTag     = "#7ee787"
-	hexConst   = "#79c0ff"
+	"github.com/charmbracelet/lipgloss"
 )
 
-var (
-	cAccent  = lipgloss.Color(hexAccent)
-	cSel     = lipgloss.Color(hexSel)
-	cOnSel   = lipgloss.Color(hexOnSel)
-	cText    = lipgloss.Color(hexText)
-	cDim     = lipgloss.Color(hexDim)
-	cFaint   = lipgloss.Color(hexFaint)
-	cSurface = lipgloss.Color(hexSurface)
-	cGood    = lipgloss.Color(hexGood)
-	cWarn    = lipgloss.Color(hexWarn)
-	cBad     = lipgloss.Color(hexBad)
+// Theme is the full color contract: UI chrome roles plus the syntax scale the
+// code preview uses. All values are hex strings.
+type Theme struct {
+	Accent  string // focus, headers, active borders
+	Sel     string // selection background
+	OnSel   string // text on selection
+	Text    string
+	Dim     string
+	Faint   string
+	Surface string // raised rows, tables
+	Good    string
+	Warn    string
+	Bad     string
 
-	sTabActive = lipgloss.NewStyle().Bold(true).
-			Foreground(cOnSel).Background(cSel).Padding(0, 1)
+	// syntax
+	Keyword string
+	String  string
+	Func    string
+	Tag     string
+	Const   string
+}
+
+var themes = map[string]Theme{
+	// palette from nightingale.nvim (lua/nightingale/colors.lua)
+	"nightingale": {
+		Accent:  "#85a8da", // blue (functions)
+		Sel:     "#283c57", // visualSelection
+		OnSel:   "#DCD7BA",
+		Text:    "#DCD7BA", // fg2
+		Dim:     "#909398", // gray3
+		Faint:   "#363636", // bg4
+		Surface: "#2a2a2a", // bg3
+		Good:    "#89c471", // green2
+		Warn:    "#FF9E3B", // warning
+		Bad:     "#e14c4c", // red2
+		Keyword: "#a584c0", // purple, control flow
+		String:  "#98BB6C", // green
+		Func:    "#85a8da", // blue
+		Tag:     "#769acc", // blue2
+		Const:   "#f5a284", // orange
+	},
+	"github-dark": {
+		Accent:  "#58a6ff",
+		Sel:     "#1f6feb",
+		OnSel:   "#ffffff",
+		Text:    "#e6edf3",
+		Dim:     "#8b949e",
+		Faint:   "#30363d",
+		Surface: "#161b22",
+		Good:    "#3fb950",
+		Warn:    "#d29922",
+		Bad:     "#f85149",
+		Keyword: "#ff7b72",
+		String:  "#a5d6ff",
+		Func:    "#d2a8ff",
+		Tag:     "#7ee787",
+		Const:   "#79c0ff",
+	},
+}
+
+const defaultTheme = "nightingale"
+
+// ThemeNames lists available themes, sorted.
+func ThemeNames() []string {
+	names := make([]string, 0, len(themes))
+	for n := range themes {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SetTheme switches every style in the package. Call before the program starts.
+func SetTheme(name string) error {
+	t, ok := themes[name]
+	if !ok {
+		return fmt.Errorf("unknown theme %q (available: %v)", name, ThemeNames())
+	}
+	apply(t)
+	return nil
+}
+
+func init() { apply(themes[defaultTheme]) }
+
+// Package-level colors and styles, rebuilt by apply().
+var (
+	cAccent, cSel, cOnSel, cText, cDim, cFaint, cSurface, cGood, cWarn, cBad lipgloss.Color
+
+	sTabActive, sTab, sTitle, sHeader, sDim, sFaint, sAccent, sGood, sWarn, sBad,
+	sSelected, sSelectedHdr, sTableKey, sTableVal, sTableBox, sKeycap, sKeyDesc,
+	sHitLine lipgloss.Style
+)
+
+func apply(t Theme) {
+	cAccent = lipgloss.Color(t.Accent)
+	cSel = lipgloss.Color(t.Sel)
+	cOnSel = lipgloss.Color(t.OnSel)
+	cText = lipgloss.Color(t.Text)
+	cDim = lipgloss.Color(t.Dim)
+	cFaint = lipgloss.Color(t.Faint)
+	cSurface = lipgloss.Color(t.Surface)
+	cGood = lipgloss.Color(t.Good)
+	cWarn = lipgloss.Color(t.Warn)
+	cBad = lipgloss.Color(t.Bad)
+
+	sTabActive = lipgloss.NewStyle().Bold(true).Foreground(cOnSel).Background(cSel).Padding(0, 1)
 	sTab = lipgloss.NewStyle().Foreground(cDim).Padding(0, 1)
 
-	sTitle  = lipgloss.NewStyle().Foreground(cText)
+	sTitle = lipgloss.NewStyle().Foreground(cText)
 	sHeader = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
-	sDim    = lipgloss.NewStyle().Foreground(cDim)
-	sFaint  = lipgloss.NewStyle().Foreground(cFaint)
+	sDim = lipgloss.NewStyle().Foreground(cDim)
+	sFaint = lipgloss.NewStyle().Foreground(cFaint)
 	sAccent = lipgloss.NewStyle().Foreground(cAccent)
-	sGood   = lipgloss.NewStyle().Foreground(cGood)
-	sWarn   = lipgloss.NewStyle().Foreground(cWarn)
-	sBad    = lipgloss.NewStyle().Foreground(cBad)
+	sGood = lipgloss.NewStyle().Foreground(cGood)
+	sWarn = lipgloss.NewStyle().Foreground(cWarn)
+	sBad = lipgloss.NewStyle().Foreground(cBad)
 
-	// cursor row: GitHub selection blue, white text
-	sSelected = lipgloss.NewStyle().Bold(true).
-			Foreground(cOnSel).Background(cSel)
-	sSelectedHdr = lipgloss.NewStyle().Bold(true).
-			Foreground(cText).Background(cSurface)
+	// cursor row: selection bg, readable text
+	sSelected = lipgloss.NewStyle().Bold(true).Foreground(cOnSel).Background(cSel)
+	sSelectedHdr = lipgloss.NewStyle().Bold(true).Foreground(cText).Background(cSurface)
 
 	// nested styles must carry the surface bg themselves — lipgloss does not
 	// propagate the box bg into pre-styled substrings
@@ -62,10 +135,12 @@ var (
 	sTableBox = lipgloss.NewStyle().Background(cSurface).Padding(0, 1)
 
 	// keycap badge: key on a raised chip, word plain — noodle-style hints
-	sKeycap  = lipgloss.NewStyle().Foreground(cAccent).Background(cSurface).Bold(true)
+	sKeycap = lipgloss.NewStyle().Foreground(cAccent).Background(cSurface).Bold(true)
 	sKeyDesc = lipgloss.NewStyle().Foreground(cDim)
 	sHitLine = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
-)
+
+	vallowStyle = buildChromaStyle(t)
+}
 
 func severityStyle(sev string) lipgloss.Style {
 	switch sev {
