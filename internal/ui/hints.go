@@ -18,7 +18,7 @@ func (m Model) hints() []hint {
 	case m.filtering:
 		return []hint{{"↵", "keep"}, {"esc", "clear"}}
 	}
-	common := []hint{{"tab", "switch"}, {"J/K", "group"}, {"j/k", "move"},
+	common := []hint{{"tab", "switch"}, {"h/l", "group"}, {"j/k", "move"},
 		{"/", "filter"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"}}
 	if sel := m.selected(); sel != nil {
 		return append([]hint{{"↵", "open"}}, common...)

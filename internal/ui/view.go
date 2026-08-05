@@ -69,7 +69,7 @@ func (m Model) viewGroupsRow() string {
 	}
 	cur := min(m.gcursor[m.active], len(gs)-1)
 
-	hintW := lipgloss.Width("  J / K")
+	hintW := lipgloss.Width("  h / l")
 	avail := m.width - 1 - hintW
 
 	chips := make([]string, len(gs))
@@ -106,7 +106,7 @@ func (m Model) viewGroupsRow() string {
 		}
 		b.WriteString(chips[i])
 	}
-	b.WriteString("  " + sDim.Render("J / K"))
+	b.WriteString("  " + sDim.Render("h / l"))
 	return b.String()
 }
 
@@ -385,7 +385,7 @@ func (m Model) viewHelp() string {
 
   1 / 2 / 3       jump to Dead Code / Dupes / Health
   tab / shift+tab cycle tabs
-  J / K           previous / next group (left rail)
+  h / l, ←/→      previous / next group (J/K also work)
   j/k, ↑/↓        move findings    ctrl+d/u  half page    g/G  top/bottom
   enter           open finding in $EDITOR at line
   /               filter findings in the active group    esc  clear

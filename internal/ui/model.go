@@ -131,9 +131,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.active = tabDupes
 		case "3":
 			m.active = tabHealth
-		case "J":
+		case "l", "right", "J":
 			m.moveGroup(1)
-		case "K":
+		case "h", "left", "K":
 			m.moveGroup(-1)
 		case "j", "down":
 			m.move(1)
