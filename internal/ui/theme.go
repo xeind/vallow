@@ -54,7 +54,8 @@ var (
 	sTableVal = lipgloss.NewStyle().Foreground(cText).Background(cSurface)
 	sTableBox = lipgloss.NewStyle().Background(cSurface).Padding(0, 1)
 
-	sKeycap  = lipgloss.NewStyle().Foreground(cAccent)
+	// keycap badge: key on a raised chip, word plain — noodle-style hints
+	sKeycap  = lipgloss.NewStyle().Foreground(cAccent).Background(cSurface).Bold(true)
 	sKeyDesc = lipgloss.NewStyle().Foreground(cDim)
 	sHitLine = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
 )

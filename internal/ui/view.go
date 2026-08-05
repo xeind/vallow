@@ -242,18 +242,11 @@ func (m Model) preview(sel *row, w, h int) string {
 
 func (m Model) viewFooter() string {
 	if m.filtering {
-		return sAccent.Render(" /") + sTitle.Render(m.query) + sDim.Render("▌  enter keep · esc clear")
+		return sAccent.Render(" /") + sTitle.Render(m.query) + sDim.Render("▌  ") +
+			renderHints(m.hints(), m.width/2)
 	}
-	binds := [][2]string{
-		{"tab", "switch"}, {"j/k", "move"}, {"h/l", "fold"},
-		{"↵", "open"}, {"/", "filter"}, {"r", "refresh"}, {"?", "help"}, {"q", "quit"},
-	}
-	var parts []string
-	for _, kb := range binds {
-		parts = append(parts, sKeycap.Render(kb[0])+" "+sKeyDesc.Render(kb[1]))
-	}
-	keys := " " + strings.Join(parts, sFaint.Render(" · "))
 	status := m.status
+	keys := " " + renderHints(m.hints(), m.width-lipgloss.Width(status)-3)
 	gap := m.width - lipgloss.Width(keys) - lipgloss.Width(status) - 1
 	if gap < 1 {
 		gap = 1
