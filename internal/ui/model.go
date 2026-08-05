@@ -179,6 +179,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "h", "left", "K":
 			m.exitDrill()
 			m.moveGroup(-1)
+		case "L":
+			m.enterDrill()
+		case "H":
+			m.exitDrill()
+			m.clampCursor()
 		case "j", "down":
 			m.move(1)
 		case "k", "up":
@@ -214,11 +219,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if sel := m.selected(); sel != nil && len(sel.locs) > 0 && m.drillRows == nil {
-				m.drillRows = sel.locs
-				m.drillTitle = sel.title
-				m.drillPrev = m.cursor[m.active]
-				m.cursor[m.active] = 0
-				m.offset[m.active] = 0
+				m.enterDrill()
 				return m, nil
 			}
 			return m, m.openEditor()
@@ -330,6 +331,19 @@ func (m *Model) clampCursor() {
 
 func (m Model) pageSize() int {
 	return max(1, m.height-4)
+}
+
+// enterDrill descends into the selected row's locations, if it has any.
+func (m *Model) enterDrill() {
+	sel := m.selected()
+	if sel == nil || len(sel.locs) == 0 || m.drillRows != nil {
+		return
+	}
+	m.drillRows = sel.locs
+	m.drillTitle = sel.title
+	m.drillPrev = m.cursor[m.active]
+	m.cursor[m.active] = 0
+	m.offset[m.active] = 0
 }
 
 func (m *Model) exitDrill() {

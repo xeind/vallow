@@ -22,11 +22,11 @@ func (m Model) hints() []hint {
 	// rest lives behind ?. Only next-likely actions earn a chip.
 	common := []hint{{"/", "filter"}, {"r", "refresh"}, {"?", "help"}}
 	if m.drillRows != nil {
-		return append([]hint{{"↵", "open"}, {"esc", "back"}, {"y", "copy"}}, common...)
+		return append([]hint{{"↵", "open"}, {"H", "back"}, {"y", "copy"}}, common...)
 	}
 	if sel := m.selected(); sel != nil {
 		if len(sel.locs) > 0 {
-			return append([]hint{{"↵", "locations"}, {"y", "copy"}}, common...)
+			return append([]hint{{"L", "locations"}, {"y", "copy"}}, common...)
 		}
 		return append([]hint{{"↵", "open"}, {"y", "copy"}}, common...)
 	}

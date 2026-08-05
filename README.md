@@ -38,6 +38,7 @@ by adding an entry to the map.
 | `h`/`l`, `←`/`→` | previous/next group (`J`/`K` also work) |
 | `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move findings |
 | `enter` | open finding in `$EDITOR` at line (on a dupe: drill into locations) |
+| `L` / `H` | enter / leave a clone's locations |
 | `[` / `]` | scroll the code preview |
 | `y` | copy `path:line` to clipboard |
 | `/` | filter findings in the active group, `esc` clears |

@@ -415,6 +415,7 @@ func (m Model) viewHelp() string {
   h / l, ←/→      previous / next group (J/K also work)
   j/k, ↑/↓        move findings    ctrl+d/u  half page    g/G  top/bottom
   enter           open finding in $EDITOR at line
+  L / H           enter / leave a clone's locations (enter and esc work too)
   [ / ]           scroll the code preview
   y               copy path:line to clipboard
   /               filter findings in the active group    esc  clear
