@@ -10,17 +10,26 @@ import (
 
 // vallowStyle maps chroma tokens onto the active theme (set by theme.apply)
 // so the code preview and the UI chrome always match.
-var vallowStyle *chroma.Style
+var (
+	vallowStyle         *chroma.Style
+	vallowFormatterName = "terminal16m"
+)
 
 func buildChromaStyle(t Theme) *chroma.Style {
+	text, dim, bad, good := t.Text, t.Dim, t.Bad, t.Good
+	if t.ANSI {
+		// chroma needs hex; these primaries map onto the right ANSI slots
+		// through the terminal16 formatter
+		text, dim, bad, good = "#c0c0c0", "#808080", "#800000", "#008000"
+	}
 	return chroma.MustNewStyle("vallow", chroma.StyleEntries{
-		chroma.Text:              t.Text,
-		chroma.Error:             t.Bad,
-		chroma.Comment:           "italic " + t.Dim,
+		chroma.Text:              text,
+		chroma.Error:             bad,
+		chroma.Comment:           "italic " + dim,
 		chroma.Keyword:           t.Keyword,
 		chroma.Operator:          t.Keyword,
-		chroma.Punctuation:       t.Text,
-		chroma.Name:              t.Text,
+		chroma.Punctuation:       text,
+		chroma.Name:              text,
 		chroma.NameTag:           t.Tag,
 		chroma.NameAttribute:     t.Const,
 		chroma.NameFunction:      t.Func,
@@ -29,9 +38,9 @@ func buildChromaStyle(t Theme) *chroma.Style {
 		chroma.NameConstant:      t.Const,
 		chroma.LiteralString:     t.String,
 		chroma.LiteralNumber:     t.Const,
-		chroma.GenericDeleted:    t.Bad,
-		chroma.GenericInserted:   t.Good,
-		chroma.GenericSubheading: t.Dim,
+		chroma.GenericDeleted:    bad,
+		chroma.GenericInserted:   good,
+		chroma.GenericSubheading: dim,
 	})
 }
 
@@ -45,7 +54,7 @@ func highlightLines(filename, source string) []string {
 		return plain
 	}
 	style := vallowStyle
-	formatter := formatters.Get("terminal16m")
+	formatter := formatters.Get(vallowFormatterName)
 	if formatter == nil {
 		return plain
 	}

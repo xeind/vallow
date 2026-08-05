@@ -18,9 +18,9 @@ func main() {
 	input := flag.String("input", "", "read a saved fallow JSON report instead of running fallow")
 	themeDefault := os.Getenv("VALLOW_THEME")
 	if themeDefault == "" {
-		themeDefault = "nightingale"
+		themeDefault = "auto"
 	}
-	theme := flag.String("theme", themeDefault, "color theme (nightingale, github-dark)")
+	theme := flag.String("theme", themeDefault, "color theme (auto, nightingale, github-dark)")
 	flag.Parse()
 
 	if err := ui.SetTheme(*theme); err != nil {

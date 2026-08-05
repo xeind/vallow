@@ -143,8 +143,8 @@ func (m Model) viewBody() string {
 	}
 
 	return lipgloss.JoinHorizontal(lipgloss.Top,
-		panel(listTitle, "j/k · ↵ open", pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true),
-		panel("Detail", "[ · ] scroll · y copy", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
+		panel(listTitle, "", pos, m.viewList(listW-2, bodyH-2), listW, bodyH, true),
+		panel("Detail", "", m.previewFooter(), m.viewDetail(detailW-2, bodyH-2), detailW, bodyH, false),
 	)
 }
 
@@ -205,12 +205,20 @@ func (m Model) renderRow(r row, selected bool, w, noteW int, maxScore float64) s
 	if gap < 1 {
 		gap = 1
 	}
+	// a dot is a signal — rows without warn/bad severity get none
+	dot := " "
+	if severityRank(r.severity) > 0 {
+		dot = severityStyle(r.severity).Render("●")
+	}
 	if selected {
-		selDot := severityStyle(r.severity).Background(cSel).Render("●")
-		return sSelected.Render("   ") + selDot +
+		if dot != " " {
+			dot = severityStyle(r.severity).Background(cSel).Render("●")
+		} else {
+			dot = sSelected.Render(" ")
+		}
+		return sSelected.Render("   ") + dot +
 			sSelected.Width(w-4).Render(" "+title+strings.Repeat(" ", gap)+note)
 	}
-	dot := severityStyle(r.severity).Render("●")
 	return "   " + dot + " " + sTitle.Render(title) +
 		strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)
 }

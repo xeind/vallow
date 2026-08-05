@@ -8,8 +8,10 @@ import (
 )
 
 // Theme is the full color contract: UI chrome roles plus the syntax scale the
-// code preview uses. All values are hex strings.
+// code preview uses. Values are hex strings, or ANSI palette indexes ("0"-"15")
+// when ANSI is set — those inherit the user's terminal theme.
 type Theme struct {
+	ANSI    bool   // UI uses the terminal's own 16-color palette
 	Accent  string // focus, headers, active borders
 	Sel     string // selection background
 	OnSel   string // text on selection
@@ -30,6 +32,27 @@ type Theme struct {
 }
 
 var themes = map[string]Theme{
+	// adapts to the terminal's own palette, like most well-behaved TUIs.
+	// Syntax hexes are primaries so the terminal16 formatter maps them onto
+	// the shell's ANSI slots.
+	"auto": {
+		ANSI:    true,
+		Accent:  "4",  // terminal blue
+		Sel:     "4",  // selection: blue bg
+		OnSel:   "15", // bright white
+		Text:    "",   // terminal default foreground
+		Dim:     "8",  // bright black
+		Faint:   "8",
+		Surface: "0",
+		Good:    "2",
+		Warn:    "3",
+		Bad:     "1",
+		Keyword: "#800080", // → ANSI magenta
+		String:  "#008000", // → green
+		Func:    "#000080", // → blue
+		Tag:     "#008080", // → cyan
+		Const:   "#808000", // → yellow
+	},
 	// palette from nightingale.nvim (lua/nightingale/colors.lua)
 	"nightingale": {
 		Accent:  "#85a8da", // blue (functions)
@@ -67,7 +90,7 @@ var themes = map[string]Theme{
 	},
 }
 
-const defaultTheme = "nightingale"
+const defaultTheme = "auto"
 
 // ThemeNames lists available themes, sorted.
 func ThemeNames() []string {
@@ -140,6 +163,13 @@ func apply(t Theme) {
 	sHitLine = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
 
 	vallowStyle = buildChromaStyle(t)
+	// ANSI themes render code through the terminal's 16-color palette so
+	// syntax adapts to the shell theme too
+	if t.ANSI {
+		vallowFormatterName = "terminal16"
+	} else {
+		vallowFormatterName = "terminal16m"
+	}
 }
 
 // severityRank: 2 = bad, 1 = warn, 0 = none/unknown.
