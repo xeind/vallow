@@ -76,20 +76,47 @@ func TestViewRendersPanesAndFindings(t *testing.T) {
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	_ = m.View()
 
-	// dupes drill-in: enter on a clone descends to its locations, esc returns
+	// dupes tree: clones start collapsed, space toggles the locations open
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = press(m, "2")
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	out = m.View()
 	if !strings.Contains(out, "▸") {
-		t.Errorf("drill-in breadcrumb missing after enter on clone:\n%s", out)
+		t.Errorf("collapsed clone missing its fold arrow:\n%s", out)
+	}
+	if strings.Contains(out, "└─") {
+		t.Error("clone locations must start collapsed")
+	}
+	m = press(m, " ")
+	out = m.View()
+	if !strings.Contains(out, "├─") || !strings.Contains(out, "└─") {
+		t.Errorf("space should expand the clone's location tree:\n%s", out)
 	}
 	if !strings.Contains(out, ".astro") && !strings.Contains(out, ".tsx") {
-		t.Error("drill-in should list file locations")
+		t.Error("expanded tree should list file locations")
+	}
+	// expand state survives a re-run — losing your place after a fix hurts
+	mt := m.(Model)
+	upd2, _ := mt.Update(refreshedMsg{report: loadFixture(t)})
+	m = upd2
+	if !strings.Contains(m.View(), "└─") {
+		t.Error("refresh must keep expanded clones open")
+	}
+	m = press(m, " ")
+	if strings.Contains(m.View(), "└─") {
+		t.Error("space again should collapse the tree")
+	}
+
+	// filtering by a location's path shows its clone expanded, parent intact
+	m = press(m, "/")
+	m = press(m, "astro")
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	out = m.View()
+	if !strings.Contains(out, "└─") {
+		t.Errorf("filter matching a location must show the tree expanded:\n%s", out)
 	}
 	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEscape})
-	if strings.Contains(m.View(), "▸") {
-		t.Error("esc should exit drill-in")
+	if strings.Contains(m.View(), "└─") {
+		t.Error("clearing the filter must restore the collapsed state")
 	}
 
 	// refresh must keep the user's position (clamped), not reset to top

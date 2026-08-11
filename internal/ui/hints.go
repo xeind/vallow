@@ -25,13 +25,14 @@ func (m Model) hints() []hint {
 		common = append(common, hint{"r", "refresh"})
 	}
 	common = append(common, hint{"?", "help"})
-	if m.drillRows != nil {
-		return append([]hint{{"↵", "open"}, {"H", "back"}, {"a", "actions"}}, common...)
-	}
 	if sel := m.selected(); sel != nil {
-		if len(sel.locs) > 0 {
-			// enter drills here too — say so on the key whose meaning changed
-			return append([]hint{{"↵/L", "locations"}, {"a", "actions"}}, common...)
+		if sel.fp != "" {
+			// on a clone tree, space is the key worth teaching
+			word := "expand"
+			if m.expanded[sel.fp] {
+				word = "collapse"
+			}
+			return append([]hint{{"↵", "open"}, {"␣", word}, {"a", "actions"}}, common...)
 		}
 		return append([]hint{{"↵", "open"}, {"a", "actions"}}, common...)
 	}

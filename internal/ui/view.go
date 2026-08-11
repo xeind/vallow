@@ -42,7 +42,13 @@ func (m Model) groupChipsFor(t tab, avail int, focused bool) string {
 	}
 	chips := make([]string, len(gs))
 	for i, g := range gs {
-		count := fmt.Sprintf("%d", len(g.children))
+		n := 0
+		for _, r := range g.children {
+			if r.depth == 0 { // a clone counts once, not per location
+				n++
+			}
+		}
+		count := fmt.Sprintf("%d", n)
 		if i == cur {
 			// keep the severity signal on the count even when selected
 			ns := activeStyle.UnsetPadding()
@@ -144,15 +150,16 @@ func (m Model) areaPanel(i tab, w, h int) string {
 	focused := i == m.active
 	total := 0
 	for _, g := range m.groups[i] {
-		total += len(g.children)
+		for _, r := range g.children {
+			if r.depth == 0 { // a clone counts once, not per location
+				total++
+			}
+		}
 	}
 
 	// area identity color on the title; bold when focused
 	areaStyle := lipgloss.NewStyle().Foreground(cAreas[i]).Bold(focused)
 	title := areaStyle.Render(fmt.Sprintf("%d─%s", i+1, tabNames[i]))
-	if focused && m.drillTitle != "" {
-		title += sDim.Render(" ▸ " + m.drillTitle)
-	}
 	if focused && m.query != "" {
 		title += sDim.Render(fmt.Sprintf(" /%s", m.query))
 	}
@@ -218,10 +225,23 @@ func (m Model) viewListFor(t tab, w, h int) string {
 		}
 	}
 
-	numW := len(fmt.Sprint(len(rows)))
+	// ordinals count findings only — tree children get glyphs, not numbers,
+	// so clone numbers stay stable whatever is expanded
+	parents := 0
+	ordinal := make([]int, len(rows))
+	for i, r := range rows {
+		if r.depth == 0 {
+			parents++
+		}
+		ordinal[i] = parents
+	}
+	numW := len(fmt.Sprint(max(parents, 1)))
 	var b strings.Builder
 	for i := start; i < end; i++ {
-		ord := fmt.Sprintf("%*d", numW, i+1)
+		ord := strings.Repeat(" ", numW)
+		if rows[i].depth == 0 {
+			ord = fmt.Sprintf("%*d", numW, ordinal[i])
+		}
 		b.WriteString(m.renderRow(rows[i], ord, i == cur, focused, w, noteW, maxScore))
 		if i < end-1 {
 			b.WriteString("\n")
@@ -233,16 +253,34 @@ func (m Model) viewListFor(t tab, w, h int) string {
 func (m Model) renderRow(r row, ord string, selected, focused bool, w, noteW int, maxScore float64) string {
 	note := truncate(r.note, noteW)
 	note = strings.Repeat(" ", max(0, noteW-lipgloss.Width(note))) + note // right-align in column
-	pre := lipgloss.Width(ord) + 4                                        // " ord ● "
+	// tree marker in the clone's identity color: fold arrow on parents,
+	// branch glyph on locations
+	marker := ""
+	switch {
+	case r.depth > 0:
+		if r.last {
+			marker = "└─ "
+		} else {
+			marker = "├─ "
+		}
+	case r.kids > 0:
+		if m.expanded[r.fp] {
+			marker = "▾ "
+		} else {
+			marker = "▸ "
+		}
+	}
+	pre := lipgloss.Width(ord) + 4 + lipgloss.Width(marker) // " ord ● marker"
 	avail := w - pre - noteW - 2
 	title := truncate(r.title, max(1, avail))
 	gap := w - pre - lipgloss.Width(title) - noteW
 	if gap < 1 {
 		gap = 1
 	}
-	// a dot is a signal — rows without warn/bad severity get none
+	// a dot is a signal — rows without warn/bad severity get none; the
+	// parent carries the clone's dot, so locations stay clean
 	dot := " "
-	if severityRank(r.severity) > 0 {
+	if r.depth == 0 && severityRank(r.severity) > 0 {
 		dot = severityStyle(r.severity).Render("●")
 	}
 	if selected {
@@ -260,11 +298,16 @@ func (m Model) renderRow(r row, ord string, selected, focused bool, w, noteW int
 		} else {
 			dot = sel.Render(" ")
 		}
-		return sel.Render(" "+ord+" ") + dot +
-			sel.Width(w-pre+1).Render(" "+title+strings.Repeat(" ", gap)+note)
+		return sel.Render(" "+ord+" ") + dot + sel.Render(" ") +
+			identityStyle(r.ident).Background(bg).Bold(true).Render(marker) +
+			sel.Width(w-pre).Render(title+strings.Repeat(" ", gap)+note)
 	}
-	return " " + sFaint.Render(ord) + " " + dot + " " + sTitle.Render(title) +
-		strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)
+	titleStyle := sTitle
+	if r.kids > 0 {
+		titleStyle = identityStyle(r.ident) // clone name reads as one unit with its tree
+	}
+	return " " + sFaint.Render(ord) + " " + dot + " " + identityStyle(r.ident).Render(marker) +
+		titleStyle.Render(title) + strings.Repeat(" ", gap) + noteStyle(r.note, maxScore).Render(note)
 }
 
 // groupWorstRank rolls up the worst severity rank present in the group.
@@ -482,8 +525,8 @@ func (m Model) viewHelp() string {
   tab / shift+tab cycle panel focus
   h / l, ←/→      previous / next group (K / J do the same)
   j/k, ↑/↓        move findings    ctrl+d/u  half page    g/G  top/bottom
-  enter           open finding in $EDITOR (on a clone: enter its locations)
-  L / H           enter / leave a clone's locations (esc leaves too)
+  enter           open finding in $EDITOR
+  space           expand / collapse a clone's locations (Dupes)
   [ / ]           scroll the code preview
   a               action menu for the finding (transient, esc cancels)
   s               suppress: insert fallow-ignore comment, re-run

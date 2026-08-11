@@ -34,8 +34,14 @@ type row struct {
 	line     int
 	severity string
 	stats    []kv   // detail-pane table
-	locs     []row  // drill-in rows (a clone's locations); enter/L descends
 	suppress string // suppression comment to insert above line, "" if none
+
+	// tree fields (Dupes): a clone parent row followed by its location rows
+	depth int    // 0 = finding, 1 = a clone's location
+	fp    string // clone fingerprint — folds and pairs parent with children
+	kids  int    // child count on a parent; 0 = plain row
+	last  bool   // final child — renders └─ instead of ├─
+	ident int    // identity palette index+1; 0 = no identity color
 }
 
 // group is one selectable group of findings within an area panel.
@@ -77,11 +83,8 @@ type Model struct {
 	query     string
 	menuOpen  bool // transient action menu (gitu-style) in the footer
 
-	// drill-in state: when non-nil the Findings pane shows these rows
-	// (e.g. a clone's locations) instead of the active group's findings
-	drillRows  []row
-	drillTitle string
-	drillPrev  int // findings cursor to restore on esc
+	// expanded clones by fingerprint — survives re-runs so open trees stay open
+	expanded map[string]bool
 
 	previewOff int // preview scroll offset in lines, reset on any move
 	startTotal int // findings at session start, for the quit scorecard
@@ -90,7 +93,8 @@ type Model struct {
 }
 
 func New(root, cmd string, extraArgs []string, report *fallow.Report) Model {
-	m := Model{root: root, cmd: cmd, extraArgs: extraArgs, report: report}
+	m := Model{root: root, cmd: cmd, extraArgs: extraArgs, report: report,
+		expanded: map[string]bool{}}
 	m.rebuildGroups()
 	m.startTotal = m.totalFindings()
 	return m
@@ -194,16 +198,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "3":
 			m.switchTab(tabHealth)
 		case "l", "right", "J":
-			m.exitDrill()
 			m.moveGroup(1)
 		case "h", "left", "K":
-			m.exitDrill()
 			m.moveGroup(-1)
-		case "L":
-			m.enterDrill()
-		case "H":
-			m.exitDrill()
-			m.clampCursor()
+		case " ":
+			m.toggleFold()
 		case "j", "down":
 			m.move(1)
 		case "k", "up":
@@ -234,24 +233,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.filtering = true
 			m.query = ""
 		case "esc":
-			if m.drillRows != nil {
-				m.exitDrill()
-				if m.query != "" {
-					m.status = "filter still active: /" + m.query
-				}
-			} else {
-				m.query = ""
-			}
+			m.query = ""
 			m.clampCursor()
 		case "r":
 			if !m.loading {
 				return m, m.refresh()
 			}
 		case "enter":
-			if sel := m.selected(); sel != nil && len(sel.locs) > 0 && m.drillRows == nil {
-				m.enterDrill()
-				return m, nil
-			}
 			return m, m.openEditor()
 		}
 	}
@@ -309,9 +297,8 @@ func (m Model) updateFilter(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 const previewStep = 8 // lines per preview scroll ([ / ])
 
 // switchTab moves focus to another area panel, clearing per-view state that
-// would silently follow (drill, filter, preview scroll).
+// would silently follow (filter, preview scroll).
 func (m *Model) switchTab(t tab) {
-	m.exitDrill()
 	m.query = ""
 	m.previewOff = 0
 	m.active = t
@@ -443,59 +430,67 @@ func (m Model) pageSize() int {
 	return max(1, (m.height-1)/3-3)
 }
 
-// enterDrill descends into the selected row's locations, if it has any.
-func (m *Model) enterDrill() {
+// toggleFold expands or collapses the selected clone's locations. On a child
+// it toggles the parent — closing a tree without scrolling back up.
+func (m *Model) toggleFold() {
 	sel := m.selected()
-	if sel == nil || len(sel.locs) == 0 || m.drillRows != nil {
+	if sel == nil || sel.fp == "" {
 		return
 	}
-	m.drillRows = sel.locs
-	m.drillTitle = sel.title
-	m.drillPrev = m.cursor[m.active]
-	m.cursor[m.active] = 0
-	m.offset[m.active] = 0
+	fp := sel.fp
+	m.expanded[fp] = !m.expanded[fp]
+	if !m.expanded[fp] && sel.depth > 0 {
+		// the cursor sat on a now-hidden child — land on its parent
+		for i, r := range m.visibleRows() {
+			if r.fp == fp && r.depth == 0 {
+				m.cursor[m.active] = i
+				break
+			}
+		}
+	}
+	m.clampCursor()
 	m.previewOff = 0
 }
 
-func (m *Model) exitDrill() {
-	if m.drillRows == nil {
-		return
-	}
-	m.drillRows = nil
-	m.drillTitle = ""
-	m.cursor[m.active] = m.drillPrev
-	m.offset[m.active] = 0
-	m.previewOff = 0
-}
-
-// visibleRows returns the drill-in rows if descended, else the active
-// group's findings, filtered.
+// visibleRows returns the active group's findings, filtered and folded.
 func (m Model) visibleRows() []row {
 	return m.visibleRowsFor(m.active)
 }
 
-// visibleRowsFor returns tab t's current rows. Drill-in and filter only
-// apply to the active tab.
+// visibleRowsFor returns tab t's current rows. The filter only applies to
+// the active tab; folds apply everywhere.
 func (m Model) visibleRowsFor(t tab) []row {
-	var rows []row
-	if t == m.active && m.drillRows != nil {
-		rows = m.drillRows
-	} else {
-		gs := m.groups[t]
-		if len(gs) == 0 {
-			return nil
+	gs := m.groups[t]
+	if len(gs) == 0 {
+		return nil
+	}
+	rows := gs[min(m.gcursor[t], len(gs)-1)].children
+	if t == m.active && m.query != "" {
+		// filter by parent+children blocks: a match anywhere keeps the whole
+		// tree visible and expanded — a filter must never hide its own hits
+		q := strings.ToLower(m.query)
+		var out []row
+		for i := 0; i < len(rows); {
+			j := i + 1
+			for j < len(rows) && rows[j].depth > 0 {
+				j++
+			}
+			for _, r := range rows[i:j] {
+				if strings.Contains(strings.ToLower(r.title+" "+r.note+" "+r.path), q) {
+					out = append(out, rows[i:j]...)
+					break
+				}
+			}
+			i = j
 		}
-		rows = gs[min(m.gcursor[t], len(gs)-1)].children
+		return out
 	}
-	if t != m.active || m.query == "" {
-		return rows
-	}
-	q := strings.ToLower(m.query)
 	var out []row
 	for _, r := range rows {
-		if strings.Contains(strings.ToLower(r.title+" "+r.note+" "+r.path), q) {
-			out = append(out, r)
+		if r.depth > 0 && !m.expanded[r.fp] {
+			continue
 		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -542,7 +537,11 @@ func (m Model) totalFindings() int {
 	total := 0
 	for i := range m.groups {
 		for _, g := range m.groups[i] {
-			total += len(g.children)
+			for _, r := range g.children {
+				if r.depth == 0 { // a clone counts once, not per location
+					total++
+				}
+			}
 		}
 	}
 	return total
@@ -601,8 +600,8 @@ func (m *Model) rebuildGroups() {
 		m.groups[tabDead][idx].children = append(m.groups[tabDead][idx].children, leaf)
 	}
 
-	// Dupes: groups are severity buckets; j/k walks the clones themselves,
-	// biggest first. Every location of a clone is listed in its detail stats.
+	// Dupes: groups are severity buckets; each clone is a foldable tree —
+	// parent row plus its locations as children — biggest first.
 	sevBuckets := []string{"critical", "high", "severe", "moderate", "medium", "weak", "mild", ""}
 	sevTitle := map[string]string{"": "Clones"}
 	bySev := map[string]int{}
@@ -612,7 +611,7 @@ func (m *Model) rebuildGroups() {
 		return clones[a].NumLines() > clones[b].NumLines()
 	})
 	nameSeen := map[string]int{}
-	for _, c := range clones {
+	for ci, c := range clones {
 		sev := c.Severity
 		idx, ok := bySev[sev]
 		if !ok {
@@ -634,6 +633,11 @@ func (m *Model) rebuildGroups() {
 		if n := nameSeen[name]; n > 1 {
 			name = fmt.Sprintf("%s ·%d", name, n)
 		}
+		fp := c.Fingerprint
+		if fp == "" {
+			fp = name // names are disambiguated above, so this stays unique
+		}
+		ident := ci%len(cIdentity) + 1
 		stats := []kv{
 			{"Severity", c.Severity},
 			{"Lines", itoa(c.NumLines())},
@@ -641,7 +645,7 @@ func (m *Model) rebuildGroups() {
 		}
 		var firstPath string
 		var firstLine int
-		var locs []row
+		var kids []row
 		for i, inst := range c.Instances {
 			p, line, lineEnd := inst.Norm()
 			if i == 0 {
@@ -651,11 +655,12 @@ func (m *Model) rebuildGroups() {
 				fmt.Sprintf("Loc %d", i+1),
 				fmt.Sprintf("%s:%d–%d", relPath(m.root, p), line, lineEnd),
 			})
-			locs = append(locs, row{
+			kids = append(kids, row{
 				title: relPath(m.root, p),
 				note:  fmt.Sprintf("%d–%d", line, lineEnd),
 				path:  m.abs(p), line: line, severity: c.Severity,
 				suppress: suppressComment(c.Actions, p, "code-duplication"),
+				depth:    1, fp: fp, last: i == len(c.Instances)-1, ident: ident,
 				stats: statsFor([]kv{
 					{"Clone", name},
 					{"Severity", c.Severity},
@@ -669,9 +674,10 @@ func (m *Model) rebuildGroups() {
 			note:  fmt.Sprintf("×%d · %d lines", len(c.Instances), c.NumLines()),
 			path:  m.abs(firstPath), line: firstLine, severity: c.Severity,
 			suppress: suppressComment(c.Actions, firstPath, "code-duplication"),
-			stats:    statsFor(stats),
-			locs:     locs,
+			fp:       fp, kids: len(kids), ident: ident,
+			stats: statsFor(stats),
 		})
+		m.groups[tabDupes][idx].children = append(m.groups[tabDupes][idx].children, kids...)
 	}
 	// order buckets worst-first
 	sort.SliceStable(m.groups[tabDupes], func(a, b int) bool {
@@ -735,8 +741,6 @@ func (m *Model) rebuildGroups() {
 		}
 	}
 
-	m.drillRows = nil
-	m.drillTitle = ""
 	// keep the user's place across refreshes — losing your spot after a fix
 	// punishes the core workflow. Just clamp to the new bounds.
 	for i := range m.cursor {

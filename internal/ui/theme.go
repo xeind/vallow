@@ -137,6 +137,10 @@ var (
 
 	cAreas [3]lipgloss.Color // Dead Code, Dupes, Health identity colors
 
+	// clone identity palette, cycled by clone index so each dupe tree reads
+	// as one unit — reuses the theme's syntax hues, no new theme fields
+	cIdentity [5]lipgloss.Color
+
 	sTabActive, sTab, sTitle, sHeader, sDim, sFaint, sAccent, sGood, sWarn, sBad,
 	sSelected, sSelectedHdr, sTableKey, sTableVal, sTableBox, sKeycap, sKeyDesc,
 	sHitLine lipgloss.Style
@@ -157,6 +161,13 @@ func apply(t Theme) {
 		lipgloss.Color(t.AreaDead),
 		lipgloss.Color(t.AreaDupes),
 		lipgloss.Color(t.AreaHealth),
+	}
+	cIdentity = [5]lipgloss.Color{
+		lipgloss.Color(t.Func),
+		lipgloss.Color(t.Keyword),
+		lipgloss.Color(t.Const),
+		lipgloss.Color(t.Tag),
+		lipgloss.Color(t.String),
 	}
 
 	sTabActive = lipgloss.NewStyle().Bold(true).Foreground(cOnSel).Background(cSel).Padding(0, 1)
@@ -207,6 +218,15 @@ func severityRank(sev string) int {
 	default:
 		return 0
 	}
+}
+
+// identityStyle colors a clone's tree glyphs and name. i is the row's
+// ident field: palette index+1, 0 = no identity.
+func identityStyle(i int) lipgloss.Style {
+	if i <= 0 {
+		return sDim
+	}
+	return lipgloss.NewStyle().Foreground(cIdentity[(i-1)%len(cIdentity)])
 }
 
 func severityStyle(sev string) lipgloss.Style {
