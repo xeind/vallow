@@ -36,11 +36,12 @@ type row struct {
 	stats    []kv   // detail-pane table
 	suppress string // suppression comment to insert above line, "" if none
 
-	// tree fields (Dupes): a clone parent row followed by its location rows
-	depth int    // 0 = finding, 1 = a clone's location
+	// tree fields (Dupes): a clone parent row, its location rows, and each
+	// location's enclosing-structure rows
+	depth int    // 0 = finding, >0 = tree child
 	fp    string // clone fingerprint — folds and pairs parent with children
 	kids  int    // child count on a parent; 0 = plain row
-	last  bool   // final child — renders └─ instead of ├─
+	glyph string // prebuilt branch prefix (├─ │ └─) for depth > 0
 	ident int    // identity palette index+1; 0 = no identity color
 }
 
@@ -655,12 +656,17 @@ func (m *Model) rebuildGroups() {
 				fmt.Sprintf("Loc %d", i+1),
 				fmt.Sprintf("%s:%d–%d", relPath(m.root, p), line, lineEnd),
 			})
+			last := i == len(c.Instances)-1
+			locGlyph, cont := "├─ ", "│  "
+			if last {
+				locGlyph, cont = "└─ ", "   "
+			}
 			kids = append(kids, row{
 				title: relPath(m.root, p),
 				note:  fmt.Sprintf("%d–%d", line, lineEnd),
 				path:  m.abs(p), line: line, severity: c.Severity,
 				suppress: suppressComment(c.Actions, p, "code-duplication"),
-				depth:    1, fp: fp, last: i == len(c.Instances)-1, ident: ident,
+				depth:    1, fp: fp, glyph: locGlyph, ident: ident,
 				stats: statsFor([]kv{
 					{"Clone", name},
 					{"Severity", c.Severity},
@@ -668,6 +674,31 @@ func (m *Model) rebuildGroups() {
 					{"Range", fmt.Sprintf("%d–%d", line, lineEnd)},
 				}),
 			})
+			// what the duplicated block IS: the chain of functions/components/
+			// elements enclosing it, calldiff-style
+			chain := ancestryChain(m.abs(p), line, lineEnd)
+			for k, a := range chain {
+				note := ""
+				if k == len(chain)-1 {
+					note = "← dupe"
+				}
+				aline := a.line
+				if aline == 0 {
+					aline = line // the ⋯ gap row still opens near the dupe
+				}
+				kids = append(kids, row{
+					title: a.label, note: note,
+					path: m.abs(p), line: aline, severity: c.Severity,
+					depth: 2 + k, fp: fp, ident: ident,
+					glyph: cont + strings.Repeat("   ", k) + "└─ ",
+					stats: statsFor([]kv{
+						{"Clone", name},
+						{"Node", a.label},
+						{"File", relPath(m.root, p)},
+						{"Line", itoa(aline)},
+					}),
+				})
+			}
 		}
 		m.groups[tabDupes][idx].children = append(m.groups[tabDupes][idx].children, row{
 			title: name,

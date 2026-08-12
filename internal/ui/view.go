@@ -254,16 +254,9 @@ func (m Model) renderRow(r row, ord string, selected, focused bool, w, noteW int
 	note := truncate(r.note, noteW)
 	note = strings.Repeat(" ", max(0, noteW-lipgloss.Width(note))) + note // right-align in column
 	// tree marker in the clone's identity color: fold arrow on parents,
-	// branch glyph on locations
-	marker := ""
-	switch {
-	case r.depth > 0:
-		if r.last {
-			marker = "└─ "
-		} else {
-			marker = "├─ "
-		}
-	case r.kids > 0:
+	// prebuilt branch glyphs on children
+	marker := r.glyph
+	if r.depth == 0 && r.kids > 0 {
 		if m.expanded[r.fp] {
 			marker = "▾ "
 		} else {

@@ -61,7 +61,7 @@ On quit, vallow prints how many findings you fixed that session.
 | `h`/`l`, `←`/`→` | previous/next group (`K`/`J` do the same) |
 | `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move findings |
 | `enter` | open finding in `$EDITOR` at line |
-| `space` | expand/collapse a clone's location tree (Dupes) |
+| `space` | expand/collapse a clone's tree (Dupes): its locations, each with the components/functions the duplicated block sits inside |
 | `[` / `]` | scroll the code preview |
 | `a` | action menu for the finding (`s` suppress · `o` open · `y` copy) |
 | `s` | suppress: insert the fallow-ignore comment above the line, re-run |
