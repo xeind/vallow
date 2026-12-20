@@ -6,11 +6,12 @@ import { unlinkSync } from "node:fs"
 import { createServer, type Socket } from "node:net"
 import { join } from "node:path"
 import { cloneDiff, type DiffRow } from "../analysis/clone_diff.ts"
-import { fixedIds } from "../core/session.ts"
+import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
 import { rerun, type Store } from "../core/store.ts"
 import { isDegraded, panelOf, type AuditSummary, type Delegation, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
 import { delegationPrompt, launchAgent, runCommand, vallowCommand, type Launch, type Runner } from "./delegate.ts"
 import { ensurePrivateDir, sessionDir } from "./dir.ts"
+import { commentsPrompt, listAgentPanes, sendComments, type AgentPane } from "./panes.ts"
 import { parseRequest, type SessionReply, type SessionRequest } from "./protocol.ts"
 
 export interface SessionServer {
@@ -18,7 +19,18 @@ export interface SessionServer {
   path: string
   /** Hands findings to pi beside Vallow (or returns the prompt outside Rex) and records the delegation. */
   delegate(findingIds: string[]): Promise<Launch>
+  /** The user's own agents in this Rex session, for `A`: ux's Ctx.agents. */
+  agents: AgentLink
   close(): Promise<void>
+}
+
+export interface AgentLink {
+  /** Agent panes in Vallow's Rex session; [] outside Rex. */
+  list(): Promise<AgentPane[]>
+  /** Types the prompt into the pane and presses enter; rejects when the pane is gone. */
+  send(block: string, prompt: string): Promise<void>
+  /** The message asking an agent to answer the open comments, for send or the clipboard. */
+  prompt(): string
 }
 
 export interface ServerOptions {
@@ -29,7 +41,7 @@ export interface ServerOptions {
   dir?: string
   /** Where REX_BLOCK is read; tests replace it. */
   env?: NodeJS.ProcessEnv
-  /** Runs `rex split`; tests replace it. */
+  /** Runs `rex split`, `rex block ls|call|send`; tests replace it. */
   runner?: Runner
   /** How a delegated agent runs this Vallow's CLI; vallowCommand() by default. */
   command?: string
@@ -43,6 +55,8 @@ export interface SessionInfo {
   run: RunState
   findings: number
   notes: number
+  /** The user's comments no one has resolved: `note list --author user --open`. */
+  openComments: number
   marks: number
   fixed: number
   focus: string | null
@@ -62,6 +76,16 @@ export async function startSessionServer(opts: ServerOptions): Promise<SessionSe
   const id = newId()
   const path = join(dir, `${id}.sock`)
   const { handle, delegate } = createHandler(id, opts)
+  const env = opts.env ?? process.env
+  const runner = opts.runner ?? runCommand
+  const agents: AgentLink = {
+    list: () => listAgentPanes(env, runner),
+    send: (block, prompt) => sendComments(block, prompt, runner),
+    prompt: () => {
+      const s = opts.store.get()
+      return commentsPrompt({ command: opts.command ?? vallowCommand(), sessionId: id, root: s.root, open: openUserThreads(s).length })
+    },
+  }
   let sockets: Socket[] = []
 
   const server = createServer((socket) => {
@@ -99,6 +123,7 @@ export async function startSessionServer(opts: ServerOptions): Promise<SessionSe
     id,
     path,
     delegate,
+    agents,
     close: () =>
       new Promise<void>((resolve) => {
         for (const s of sockets) s.destroy()
@@ -159,6 +184,7 @@ function createHandler(id: string, opts: ServerOptions): Handler {
     run: s.run,
     findings: s.result?.findings.length ?? 0,
     notes: s.notes.length,
+    openComments: openUserThreads(s).length,
     marks: s.marks.length,
     fixed: fixedIds(s).length,
     focus: s.focus ?? null,
@@ -211,8 +237,41 @@ function createHandler(id: string, opts: ServerOptions): Handler {
         store.dispatch({ type: "note-added", note })
         return { ok: true, data: note, text: `added ${note.id} on ${f.id} ${where(f)}` }
       }
-      case "note-list":
-        return { ok: true, data: s.notes, text: formatNotes(s.notes) }
+      case "note-list": {
+        const shown = s.notes.filter(
+          (n) => (!req.author || n.author === req.author) && (!req.open || threadRoot(s.notes, n.id)?.resolvedAt === undefined),
+        )
+        return { ok: true, data: shown, text: formatNotes(s, shown) }
+      }
+      case "note-reply": {
+        const root = threadRoot(s.notes, req.noteId)
+        if (!root) return { ok: false, error: `no note ${req.noteId}` }
+        // Replies hang off the root, so a thread stays one level deep.
+        const note: Note = {
+          id: nextId("agent", s.notes),
+          author: "agent",
+          findingId: root.findingId,
+          body: req.body,
+          createdAt: new Date().toISOString(),
+          replyTo: root.id,
+        }
+        store.dispatch({ type: "note-added", note })
+        return { ok: true, data: note, text: `replied ${note.id} in the thread of ${root.id}` }
+      }
+      case "note-resolve":
+      case "note-reopen": {
+        const root = threadRoot(s.notes, req.noteId)
+        if (!root) return { ok: false, error: `no note ${req.noteId}` }
+        const resolving = req.op === "note-resolve"
+        if ((root.resolvedAt !== undefined) === resolving) {
+          return { ok: true, data: root, text: `${root.id} is already ${resolving ? "resolved" : "open"}` }
+        }
+        store.dispatch(
+          resolving ? { type: "note-resolved", noteId: root.id, at: new Date().toISOString() } : { type: "note-reopened", noteId: root.id },
+        )
+        const after = store.get().notes.find((n) => n.id === root.id) ?? root
+        return { ok: true, data: after, text: `${resolving ? "resolved" : "reopened"} ${root.id}` }
+      }
       case "note-rm": {
         if (!s.notes.some((n) => n.id === req.noteId)) return { ok: false, error: `no note ${req.noteId}` }
         store.dispatch({ type: "note-removed", noteId: req.noteId })
@@ -329,7 +388,7 @@ function formatInfo(i: SessionInfo): string {
     `Engine:  ${i.engine}`,
     `PID:     ${i.pid}`,
     `Run:     ${runText(i.run)}`,
-    `Counts:  ${i.findings} findings, ${i.fixed} fixed, ${i.notes} notes, ${i.marks} marks`,
+    `Counts:  ${i.findings} findings, ${i.fixed} fixed, ${i.notes} notes (${i.openComments} open comments), ${i.marks} marks`,
     `Focus:   ${i.focus ?? "-"}`,
     ...(i.audit ? [`Audit:   ${auditText(i.audit)}`] : []),
   ].join("\n")
@@ -371,7 +430,17 @@ function formatFindings(s: Session, findings: Finding[]): string {
   return [...head, ...rows].join("\n")
 }
 
-function formatNotes(notes: Note[]): string {
+function formatNotes(s: Session, notes: Note[]): string {
   if (notes.length === 0) return "no notes"
-  return notes.map((n) => `${n.id}  ${n.author}  ${n.findingId}  ${n.body}`).join("\n")
+  return notes
+    .map((n) => {
+      let head: string
+      if (n.replyTo !== undefined) head = `${n.id}  ${n.author}  reply to ${n.replyTo}`
+      else {
+        const f = s.result?.findings.find((x) => x.id === n.findingId)
+        head = `${n.id}  ${n.author}  ${n.findingId}${f ? ` ${where(f)}` : ""}  ${n.resolvedAt === undefined ? "open" : "resolved"}`
+      }
+      return [head, ...n.body.split("\n").map((l) => `  ${l}`)].join("\n")
+    })
+    .join("\n")
 }

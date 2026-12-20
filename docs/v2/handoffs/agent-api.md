@@ -1,24 +1,18 @@
-# agent-api handoff (2026-12-20)
+# agent-api handoff (2026-12-21)
 
-Owns `src/session/`, `src/cli/`, `skills/vallow-review/`. Plan: docs/v2/AGENT-API.md; brief: docs/v2/briefs/wave2-usecases.md §2.
+Owns `src/session/`, `src/cli/`, `skills/vallow-review/`. Plan: docs/v2/AGENT-API.md; current brief: docs/v2/briefs/wave3-comments.md (loop step 2 and 3).
 
-**Finished** (committed 0f8861e, ccc2a83, 44d6981; /tmp/vallow-commit-agent-api.txt is stale, already landed as 44d6981):
-- Session socket + `vallow session list|get|findings [--introduced]|navigate|note|mark|compare|delegate|rerun [--delegation]`, `vallow skill show`.
-- Branch review in get/findings (audit, introduced); clone compare via core's cloneDiff.
-- Delegation: `SessionServer.delegate` opens pi (rex split right/below, or rex run window by Vallow's size); `rerun --delegation` settles it. Fake-agent test in src/session/delegation.test.ts.
-- Live pi run on /tmp/vallow-live-cd4y (fixture-health copy): `p` on useA → pi removed `export`, left a note, rerun settled fixed ($0.05).
-- tui/agent policy in src/session/agent.ts (`vallowAgent`, `serveAgentMcp`, safe/refused lists), tested.
+**Finished:**
+- Session socket + `vallow session list|get|findings|navigate|note add|list|rm|reply|resolve|reopen|mark|compare|delegate|rerun`, `vallow skill show`.
+- Wave 3 Step 0 (merged 62790df): degraded `rerun --delegation` errors, agentPolicy reads `Command.agent`, EPIPE exits 0. B2 was not a fault (`rex run -s <block>` works).
+- Wave 3 loop, agent side: `note list --author user --open`, `note reply|resolve|reopen` (replies hang off the thread root), `get` counts `openComments`. src/session/panes.ts: `listAgentPanes`, `sendComments`, `commentsPrompt`; `SessionServer.agents = { list, send, prompt }` for ux's `Ctx.agents`. Skill text tells agents to read open user comments first and answer in the thread.
+- Live check of `listAgentPanes` in Rex: 8 agent panes (7 pi, 1 agy) in 0.93 s.
 
-**In progress:** nothing half-written. New placement (right/below/window) is unit-tested, not tried live (needs a paid pi run, ask first).
+**In progress:** nothing half-written.
 
-**Next 3 steps**
-1. When ui adds the `mcp` branch: add `vallow mcp` to USAGE in src/cli/index.ts and an MCP section to src/cli/skill.ts; manual check in Rex (snapshot = rex capture, `press j` moves, `press s` refused).
-2. When ux adds `Command.agent`: make agentPolicy read it, delete AGENT_SAFE_COMMANDS/AGENT_REFUSED_COMMANDS.
-3. Ask approval, then one live pi run to check the new placement in a wide and a narrow pane.
+**Next steps**
+1. When ui wires `ctx.agents = server.agents` and ux builds `A`: send to a real agy/pi pane once and read it with rex capture (needs approval: it types into another session's pane).
+2. When ui adds the `mcp` branch: add `vallow mcp` to USAGE and an MCP section to src/cli/skill.ts.
+3. Ask approval, then one live pi run to check the delegate placement in a wide and a narrow pane.
 
-**Open requests (docs/v2/REQUESTS.md)**
-- [agent-api → ui] reopen line 12: `vallow mcp` branch in src/main.ts + `agent: vallowAgent(bound.commands)` on runApp (marked DONE but absent).
-- [agent-api → ux] required `agent: "safe" | { refused: string }` on Command.
-- Marks drawing: covered by be19226 (checked 2026-12-20, marked DONE).
-
-**Traps:** the `vallow` on PATH is Go v1 (~/.go/bin). Under `node --test`, argv[1] is the test file, so pass `command` to startSessionServer. ui edits often break verify mid-edit; never touch src/ui.
+**Traps:** the `vallow` on PATH is Go v1 (~/.go/bin). Under `node --test`, argv[1] is the test file, so pass `command` to startSessionServer. Prompts sent with `rex block send` must be one line: a newline submits early. Rex's default block label is "shell".

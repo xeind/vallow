@@ -28,8 +28,11 @@ export const USAGE = `Usage:
   vallow session findings [<session-id> | --repo <path>] [--introduced] [--json]
   vallow session navigate [<session-id> | --repo <path>] --finding <id> [--json]
   vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--json]
-  vallow session note list [<session-id> | --repo <path>] [--json]
+  vallow session note list [<session-id> | --repo <path>] [--author user|agent] [--open] [--json]
   vallow session note rm [<session-id> | --repo <path>] <note-id> [--json]
+  vallow session note reply [<session-id> | --repo <path>] <note-id> --body <text> [--json]
+  vallow session note resolve [<session-id> | --repo <path>] <note-id> [--json]
+  vallow session note reopen [<session-id> | --repo <path>] <note-id> [--json]
   vallow session mark add [<session-id> | --repo <path>] --finding <id> [--tone <tone>] [--label <text>] [--focus] [--json]
   vallow session mark clear [<session-id> | --repo <path>] [--finding <id>] [--json]
   vallow session compare [<session-id> | --repo <path>] --finding <clone-id> [--left <n>] [--right <n>] [--json]
@@ -39,7 +42,7 @@ export const USAGE = `Usage:
 
 With one live session, the session is chosen for you.`
 
-const VALUE_FLAGS = ["--repo", "--finding", "--body", "--tone", "--label", "--left", "--right", "--delegation"]
+const VALUE_FLAGS = ["--repo", "--finding", "--body", "--tone", "--label", "--left", "--right", "--delegation", "--author"]
 const RERUN_TIMEOUT_MS = 10 * 60 * 1000
 
 interface Args {
@@ -48,12 +51,13 @@ interface Args {
   json: boolean
   focus: boolean
   introduced: boolean
+  open: boolean
   /** Every --finding, in order: delegate takes several. */
   findings: string[]
 }
 
 function parseArgs(argv: string[]): Args | string {
-  const args: Args = { positionals: [], flags: new Map(), json: false, focus: false, introduced: false, findings: [] }
+  const args: Args = { positionals: [], flags: new Map(), json: false, focus: false, introduced: false, open: false, findings: [] }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? ""
     if (a === "--json") {
@@ -66,6 +70,10 @@ function parseArgs(argv: string[]): Args | string {
     }
     if (a === "--introduced") {
       args.introduced = true
+      continue
+    }
+    if (a === "--open") {
+      args.open = true
       continue
     }
     if (!a.startsWith("--")) {
@@ -126,8 +134,27 @@ function buildRequest(command: string[], args: Args): { req: SessionRequest; res
     case "delegate":
       if (args.findings.length === 0) return "delegate needs --finding <id>"
       return { req: { op: "delegate", findingIds: args.findings }, rest: p }
-    case "note list":
-      return { req: { op: "note-list" }, rest: p }
+    case "note list": {
+      const author = args.flags.get("--author")
+      if (author !== undefined && author !== "user" && author !== "agent") return "--author must be user or agent"
+      const req: Extract<SessionRequest, { op: "note-list" }> = { op: "note-list" }
+      if (author !== undefined) req.author = author
+      if (args.open) req.open = true
+      return { req, rest: p }
+    }
+    case "note reply":
+    case "note resolve":
+    case "note reopen": {
+      const noteId = p[p.length - 1]
+      const verb = command[1] ?? ""
+      if (noteId === undefined) return `note ${verb} needs a note id`
+      const rest = p.slice(0, -1)
+      if (verb === "reply") {
+        if (!body) return "note reply needs <note-id> and --body <text>"
+        return { req: { op: "note-reply", noteId, body }, rest }
+      }
+      return { req: { op: verb === "resolve" ? "note-resolve" : "note-reopen", noteId }, rest }
+    }
     case "navigate":
       if (!finding) return "navigate needs --finding <id>"
       return { req: { op: "navigate", findingId: finding }, rest: p }
@@ -210,6 +237,10 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
   }
   if (args.focus && built.req.op !== "mark-add") {
     io.err("vallow: --focus works only with mark add")
+    return 2
+  }
+  if ((args.open || args.flags.has("--author")) && built.req.op !== "note-list") {
+    io.err("vallow: --author and --open work only with note list")
     return 2
   }
   if (args.introduced && built.req.op !== "findings") {

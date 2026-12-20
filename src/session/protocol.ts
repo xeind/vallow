@@ -12,8 +12,13 @@ export type SessionRequest =
   | { op: "findings"; introduced?: true }
   | { op: "navigate"; findingId: string }
   | { op: "note-add"; findingId: string; body: string }
-  | { op: "note-list" }
+  /** author and open filter the list; open keeps notes whose thread is not resolved. */
+  | { op: "note-list"; author?: "user" | "agent"; open?: true }
   | { op: "note-rm"; noteId: string }
+  /** An agent's answer in the thread of noteId. */
+  | { op: "note-reply"; noteId: string; body: string }
+  | { op: "note-resolve"; noteId: string }
+  | { op: "note-reopen"; noteId: string }
   /** delegation: the run settles that delegation (the agent's own re-run). */
   | { op: "rerun"; delegation?: string }
   | { op: "delegate"; findingIds: string[] }
@@ -51,8 +56,27 @@ export function parseRequest(line: string): SessionRequest | string {
     case "findings":
       return o["introduced"] === true ? { op: "findings", introduced: true } : { op: "findings" }
     case "get":
-    case "note-list":
       return { op: o["op"] }
+    case "note-list": {
+      const author = o["author"]
+      if (author !== undefined && author !== "user" && author !== "agent") return "note-list author must be user or agent"
+      const req: Extract<SessionRequest, { op: "note-list" }> = { op: "note-list" }
+      if (author !== undefined) req.author = author
+      if (o["open"] === true) req.open = true
+      return req
+    }
+    case "note-reply": {
+      const noteId = nonEmpty(o, "noteId")
+      const body = nonEmpty(o, "body")
+      if (!noteId) return "note-reply needs noteId"
+      if (!body) return "note-reply needs a non-empty body"
+      return { op: "note-reply", noteId, body }
+    }
+    case "note-resolve":
+    case "note-reopen": {
+      const noteId = nonEmpty(o, "noteId")
+      return noteId ? { op: o["op"], noteId } : `${o["op"]} needs noteId`
+    }
     case "rerun": {
       const delegation = nonEmpty(o, "delegation")
       return delegation ? { op: "rerun", delegation } : { op: "rerun" }

@@ -4,7 +4,7 @@
 
 export const SKILL_TEXT = `---
 name: vallow-review
-description: Works with a running Vallow (dead code, duplicates and health findings from fallow) through the vallow session CLI. Lists live sessions, reads findings, moves the user's focus to a finding, leaves notes the user sees in the TUI, and re-runs the analysis. Use when the user has Vallow open or asks you to walk them through its findings.
+description: Works with a running Vallow (dead code, duplicates and health findings from fallow) through the vallow session CLI. Lists live sessions, reads findings, moves the user's focus to a finding, leaves notes the user sees in the TUI, answers the user's comments in their threads, and re-runs the analysis. Use when the user has Vallow open or asks you to walk them through its findings.
 ---
 
 # Vallow Review
@@ -14,6 +14,26 @@ health findings. The TUI is for the user: do NOT start \`vallow\` yourself.
 Use the \`vallow session\` commands to read and drive a running Vallow.
 
 If no session is live, ask the user to start \`vallow\` in their repo.
+
+## First: the user's open comments
+
+The user comments on findings in Vallow, then sends you to them. Before
+anything else, read the comments no one has resolved:
+
+\`\`\`bash
+vallow session note list --repo . --author user --open
+\`\`\`
+
+- Answer each comment in its thread: \`vallow session note reply --repo .
+  <note-id> --body "<answer>"\`. Do NOT answer with \`note add\`; a new
+  note starts a new thread, and the user would not see it under their
+  comment.
+- When you fixed what a comment asked, say what you changed in the reply,
+  then \`vallow session note resolve --repo . <note-id>\`.
+- Leave a thread open when you only answered a question or need the user;
+  the user resolves it, or reopens one you resolved.
+- After your edits, run \`vallow session rerun --repo .\` and say what moved
+  to \`fixed\`.
 
 ## Workflow
 
@@ -43,8 +63,11 @@ vallow session get [<session-id> | --repo <path>] [--json]
 vallow session findings [<session-id> | --repo <path>] [--introduced] [--json]
 vallow session navigate [<session-id> | --repo <path>] --finding <id> [--json]
 vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--json]
-vallow session note list [<session-id> | --repo <path>] [--json]
+vallow session note list [<session-id> | --repo <path>] [--author user|agent] [--open] [--json]
 vallow session note rm [<session-id> | --repo <path>] <note-id> [--json]
+vallow session note reply [<session-id> | --repo <path>] <note-id> --body <text> [--json]
+vallow session note resolve [<session-id> | --repo <path>] <note-id> [--json]
+vallow session note reopen [<session-id> | --repo <path>] <note-id> [--json]
 vallow session mark add [<session-id> | --repo <path>] --finding <id> [--tone <tone>] [--label <text>] [--focus] [--json]
 vallow session mark clear [<session-id> | --repo <path>] [--finding <id>] [--json]
 vallow session compare [<session-id> | --repo <path>] --finding <clone-id> [--left <n>] [--right <n>] [--json]
@@ -68,6 +91,11 @@ vallow session rerun [<session-id> | --repo <path>] [--delegation <id>] [--json]
   an audit run, \`audit\` is null.
 - \`navigate\` and \`note add\` accept only ids from the last run.
 - Agent notes get ids \`agent-1\`, \`agent-2\`, …; \`note rm\` takes that id.
+- A thread is a root note and its replies. A reply has \`replyTo\` (the
+  root's id); a resolved root has \`resolvedAt\`. \`reply\`, \`resolve\` and
+  \`reopen\` accept any note in the thread and act on its root.
+- \`note list --open\` keeps notes whose thread is not resolved;
+  \`--author user\` keeps the user's own. \`get\` counts the open comments.
 - \`rerun\` waits for the run to finish and prints the new counts. If a run
   is already going, it says so and returns.
 - Quote \`--body\` and \`--label\` defensively in the shell.
