@@ -13,9 +13,50 @@ type Draft = Record<Exclude<keyof Palette, Area>, Hex>
 /** Colours closer than this in OKLab read as one: nord's keyword and constant are 0.0 apart. */
 export const MIN_DISTANCE = 0.06
 
-/** The first candidate far enough from everything in `taken`, else the first candidate. */
-function pickDistinct(candidates: Hex[], taken: Hex[]): Hex {
-  return candidates.find((c) => taken.every((t) => distance(c, t) >= MIN_DISTANCE)) ?? (candidates[0] as Hex)
+/** Panel colours need more room than clone colours: nord's two blues, 0.085 apart, read as one tab colour (measured on screen). */
+export const AREA_DISTANCE = 0.1
+
+/** dim closer to text than this reads as text: nord 0.052, ayu-light 0.039 (measured on screen). */
+export const DIM_DISTANCE = 0.1
+
+/**
+ * The three panel colours, chosen together: the first triple in preference
+ * order whose colours and `bad` are all AREA_DISTANCE apart, else the triple
+ * with the widest closest pair. Picking one at a time let Dead Code take
+ * nord's blue and leave Dupes only a second blue.
+ */
+function pickAreas(health: Hex[], dead: Hex[], dupes: Hex[], bad: Hex): [Hex, Hex, Hex] {
+  let best: [Hex, Hex, Hex] = [health[0] as Hex, dead[0] as Hex, dupes[0] as Hex]
+  let bestGap = -1
+  for (const h of health)
+    for (const de of dead)
+      for (const du of dupes) {
+        const set = [h, de, du, bad]
+        let gap = Infinity
+        for (let i = 0; i < set.length; i++) for (let j = i + 1; j < set.length; j++) gap = Math.min(gap, distance(set[i] as Hex, set[j] as Hex))
+        if (gap >= AREA_DISTANCE) return [h, de, du]
+        if (gap > bestGap) {
+          best = [h, de, du]
+          bestGap = gap
+        }
+      }
+  return best
+}
+
+/**
+ * Secondary text: the theme's own when it is dimmer than text and apart from it,
+ * else text faded toward the ground as far as the 4.5 rule allows. Many themes
+ * set descriptionForeground to the foreground itself (catppuccin, one-dark-pro).
+ */
+function dimOf(dim: Hex, text: Hex, grounds: Hex[]): Hex {
+  const own = rescue(dim, grounds, 4.5)
+  const bg = grounds[0] as Hex
+  if (distance(own, text) >= DIM_DISTANCE && ratio(own, bg) < ratio(text, bg)) return own
+  for (let t = 0.4; t > 0.001; t -= 0.05) {
+    const c = mixHex(text, bg, t)
+    if (grounds.every((g) => ratio(c, g) >= 4.5)) return c
+  }
+  return text
 }
 
 /** Up to five clone colours, each far enough from the others. */
@@ -45,16 +86,20 @@ function settle(d: Draft): Palette {
     accent: on(d.accent),
   }
   // the three panels must not share a colour, nor look like an error
-  const areaHealth = pickDistinct([r.good, r.string, r.tag, r.func], [r.bad])
-  const areaDead = pickDistinct([r.constant, r.warn, r.tag, r.accent, r.string], [r.bad, areaHealth])
-  const areaDupes = pickDistinct([r.keyword, r.func, r.tag, r.accent, r.constant, r.string], [r.bad, areaHealth, areaDead])
+  const [areaHealth, areaDead, areaDupes] = pickAreas(
+    [r.good, r.string, r.tag, r.func],
+    [r.constant, r.warn, r.tag, r.accent, r.string],
+    [r.keyword, r.func, r.tag, r.accent, r.constant, r.string],
+    r.bad,
+  )
+  const text = rescue(d.text, [bg, surface], 4.5)
   return {
     ...r,
     background: bg,
     surface,
     selection,
-    text: rescue(d.text, [bg, surface], 4.5),
-    dim: rescue(d.dim, [bg, surface], 4.5),
+    text,
+    dim: dimOf(d.dim, text, [bg, surface]),
     faint: rescue(d.faint, [bg], 1.35),
     onSelection: rescue(d.onSelection, [selection], 4.5),
     comment: rescue(d.comment, [bg], 3),
