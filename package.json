@@ -18,7 +18,7 @@
   },
   "scripts": {
     "start": "node src/main.ts",
-    "build": "rm -rf dist/js && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist/js && tsc -p tsconfig.build.json && chmod +x dist/js/main.js",
     "prepack": "npm run build",
     "typecheck": "tsc -p .",
     "test": "node --test 'src/**/*.test.ts'",
