@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { cloneDiff, type DiffRow } from "../analysis/clone_diff.ts"
 import { fixedIds } from "../core/session.ts"
 import { rerun, type Store } from "../core/store.ts"
-import { panelOf, type AuditSummary, type Delegation, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
+import { isDegraded, panelOf, type AuditSummary, type Delegation, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
 import { delegationPrompt, launchAgent, runCommand, vallowCommand, type Launch, type Runner } from "./delegate.ts"
 import { ensurePrivateDir, sessionDir } from "./dir.ts"
 import { parseRequest, type SessionReply, type SessionRequest } from "./protocol.ts"
@@ -256,6 +256,12 @@ function createHandler(id: string, opts: ServerOptions): Handler {
           await rerun(store, engine, args)
           const run = store.get().run
           if (run.state !== "done") return { ok: false, error: `run ${run.state}${run.state === "failed" ? `: ${run.error}` : ""}; ${d.id} stays open` }
+          // core settles nothing on a degraded run: findings that vanished may only be unparsed.
+          const result = store.get().result
+          if (result && isDegraded(result)) {
+            const why = (result.diagnostics ?? []).filter((x) => x.degradesAnalysis).map((x) => x.message).join("; ")
+            return { ok: false, error: `analysis incomplete (${why}); ${d.id} stays open` }
+          }
           store.dispatch({ type: "delegation-settled", id: d.id, at: Date.now() })
           const settled = store.get().delegations.find((x) => x.id === d.id)
           const outcome = settled?.outcome ?? { at: 0, fixed: [], remaining: d.findingIds }

@@ -161,7 +161,16 @@ function buildRequest(command: string[], args: Args): { req: SessionRequest; res
   }
 }
 
+/** A reader that stops early (`| head`) closes the pipe: that is a normal end, not a crash. */
+export function exitOnClosedPipe(stream: NodeJS.WritableStream): void {
+  stream.on("error", (e: NodeJS.ErrnoException) => {
+    if (e.code === "EPIPE") process.exit(0)
+    throw e
+  })
+}
+
 export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<number> {
+  if (io === defaultIo) exitOnClosedPipe(process.stdout)
   const [group, ...tail] = argv
   if (group === "skill") {
     if (tail[0] === "show") {
