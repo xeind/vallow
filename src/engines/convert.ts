@@ -62,17 +62,21 @@ function deadCode(section: string, item: unknown): Finding {
   const kind = str(o["kind"])
   // Some sections omit kind, and re_export_cycles uses it for the cycle's
   // shape; the section name is the real identity then.
-  const rule = kind === "" || kind === "multi-node" || kind === "self-loop" ? section.replaceAll("_", "-") : kind
+  // A class or enum member's kind (class_method) names the member, not the rule.
+  const member = str(o["member_name"])
+  const rule = kind === "" || kind === "multi-node" || kind === "self-loop" || member !== "" ? section.replaceAll("_", "-") : kind
   const files = strs(o["files"])
-  const path = str(o["path"]) || files[0] || ""
-  const symbol = str(o["export_name"]) || str(o["package_name"]) || str(o["specifier"]) || undefined
+  const origin = obj(arr(o["imported_from"])[0])
+  const path = str(o["path"]) || files[0] || str(origin["path"])
+  const parent = str(o["parent_name"])
+  const symbol = member !== "" ? (parent ? `${parent}.${member}` : member) : str(o["export_name"]) || str(o["package_name"]) || str(o["specifier"]) || undefined
   let detail: string | undefined
-  if (section === "circular_dependencies") detail = strs(o["cycle"]).join(" → ")
+  if (section === "circular_dependencies") detail = [...files, files[0]].filter((f) => f !== undefined).join(" → ")
   if (section === "re_export_cycles") detail = files.join(" → ")
   if (section === "boundary_violations") detail = `${str(o["boundary_name"])} ⇒ ${str(o["import_path"])}`
   const workspaces = strs(o["used_in_workspaces"])
   if (workspaces.length > 0) detail = `used in: ${workspaces.join(", ")}`
-  const line = num(o["line"])
+  const line = num(o["line"]) || num(origin["line"])
   return {
     id: findingId([ENGINE, rule, path, symbol ?? line, detail]),
     engine: ENGINE,

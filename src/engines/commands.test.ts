@@ -356,3 +356,23 @@ test("live: audit marks seven findings as introduced", { skip: (!hasFallow && "f
   assert.equal(a.findings.length, 7)
   assert.equal(a.audit?.introduced.length, 7)
 })
+
+// --- review-2 S7 and S9
+
+test("circular dependency: the cycle comes from `files`, closed back to the first", () => {
+  const f = parseReport(fixtureText("health-3.33.1.json")).findings.find((x) => x.type === "dead-code" && x.rule === "circular-dependencies")
+  assert.ok(f && f.type === "dead-code")
+  assert.equal(f.detail, "src/a.ts → src/b.ts → src/a.ts")
+})
+
+test("class members and unlisted dependencies: name and first location from fallow's fields", () => {
+  const found = parseReport(fixtureText("members-unlisted-3.33.1.json")).findings.filter((x) => x.type === "dead-code")
+  const member = found.find((f) => f.rule === "unused-class-members")
+  assert.ok(member)
+  assert.equal(member.symbol, "Chrome.viewport")
+  assert.deepEqual(member.at, { path: "gui/scripts/cdp.ts", line: 59 })
+  const unlisted = found.find((f) => f.rule === "unlisted-dependencies")
+  assert.ok(unlisted)
+  assert.equal(unlisted.symbol, "@e2e-dev/core")
+  assert.deepEqual(unlisted.at, { path: "gui/e2e/support/gui.ts", line: 5 })
+})
