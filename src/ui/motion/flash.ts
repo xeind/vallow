@@ -1,8 +1,9 @@
 // A short highlight on a row the selection jumped to: full at once, then
 // fading over FLASH_MS. Asks for frames only while it fades.
-import { createTransition, easeIn, type Frame } from "tui"
+import { easeIn, type Frame } from "tui"
+import { type Clock, createClock, createShots } from "./clock.ts"
 
-const FLASH_MS = 1200
+export const FLASH_MS = 1200
 
 export interface Flash {
   /** Starts the highlight on a finding at the next frame. */
@@ -11,22 +12,18 @@ export interface Flash {
   at(frame: Frame): { findingId: string; level: number }
 }
 
-export function createFlash(): Flash {
-  const level = createTransition(0, { duration: FLASH_MS, easing: easeIn })
+export function createFlash(clock: Clock = createClock({ mode: "on", redraw: () => {} })): Flash {
+  const shots = createShots<string>(clock)
   let findingId = ""
-  let pending = false
   return {
     trigger(id) {
+      shots.clear()
       findingId = id
-      pending = true
+      shots.start(id)
     },
     at(frame) {
-      if (pending) {
-        pending = false
-        level.set(1)
-        level.to(0)
-      }
-      return { findingId, level: level.update(frame) }
+      const p = shots.at(frame, findingId, FLASH_MS)
+      return { findingId, level: p === undefined ? 0 : 1 - easeIn(p) }
     },
   }
 }

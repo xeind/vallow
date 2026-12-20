@@ -1,24 +1,32 @@
 // "N fixed" after a re-run: the number counts up to its new value and the
 // label glows, then rests. Both ask for frames only while they move.
-import { createTransition, easeOut, type Frame, type Transition } from "tui"
+import { easeOut, type Frame } from "tui"
+import { type Clock, createClock } from "./clock.ts"
+
+export const COUNT_MS = 400
+export const GLOW_MS = 1400
 
 export interface FixedMotion {
-  count: Transition
-  glow: Transition
+  clock: Clock
+  from: number
+  to: number
+  start: number
+  glowStart: number
 }
 
-export function createFixedMotion(): FixedMotion {
-  return { count: createTransition(0, { duration: 700, easing: easeOut }), glow: createTransition(0, { duration: 1400 }) }
+export function createFixedMotion(clock: Clock = createClock({ mode: "on", redraw: () => {} })): FixedMotion {
+  return { clock, from: 0, to: 0, start: -Infinity, glowStart: -Infinity }
 }
 
 /** The number to show this frame and how bright its glow is, 0 to 1. */
 export function fixedAt(m: FixedMotion, frame: Frame, fixed: number): { shown: number; glow: number } {
-  if (m.count.target !== fixed) {
-    if (fixed > m.count.target) {
-      m.glow.set(1)
-      m.glow.to(0)
-    }
-    m.count.to(fixed)
+  const count = () => m.from + (m.to - m.from) * easeOut(m.clock.progress(frame, m.start, COUNT_MS))
+  if (fixed !== m.to) {
+    // a new target starts from where the count is now; only a rise glows
+    if (fixed > m.to) m.glowStart = frame.time
+    m.from = count()
+    m.to = fixed
+    m.start = frame.time
   }
-  return { shown: Math.round(m.count.update(frame)), glow: m.glow.update(frame) }
+  return { shown: Math.round(count()), glow: 1 - m.clock.progress(frame, m.glowStart, GLOW_MS) }
 }
