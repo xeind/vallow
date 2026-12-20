@@ -12,10 +12,6 @@ echo "== tsc (v2)"
 ./node_modules/.bin/tsc -p .
 
 echo "== node --test (v2)"
-if ls src/*.test.ts src/**/*.test.ts >/dev/null 2>&1; then
-  node --test 'src/**/*.test.ts'
-else
-  echo "no tests yet"
-fi
+node --test 'src/**/*.test.ts'
 
 echo "verify passed"

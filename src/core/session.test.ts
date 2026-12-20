@@ -1,0 +1,67 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { findingId, uniqueIds } from "./id.ts"
+import { createSession, fixedIds, reduce } from "./session.ts"
+import type { DeadCodeFinding, RunResult } from "./types.ts"
+
+function unused(symbol: string, line: number): DeadCodeFinding {
+  return {
+    id: findingId(["fallow", "unused-export", "src/a.ts", symbol]),
+    engine: "fallow",
+    rule: "unused-export",
+    type: "dead-code",
+    at: { path: "src/a.ts", line },
+    symbol,
+    actions: [],
+  }
+}
+
+function result(...findings: DeadCodeFinding[]): RunResult {
+  return { engineVersion: "3.33.1", elapsedMs: 10, findings }
+}
+
+test("a finding keeps its id when lines above it change", () => {
+  assert.equal(unused("foo", 3).id, unused("foo", 40).id)
+  assert.notEqual(unused("foo", 3).id, unused("bar", 3).id)
+})
+
+test("uniqueIds numbers repeats in order and leaves the first alone", () => {
+  const ids = uniqueIds([{ id: "x" }, { id: "y" }, { id: "x" }, { id: "x" }]).map((i) => i.id)
+  assert.deepEqual(ids, ["x", "y", "x-2", "x-3"])
+})
+
+test("fixed counts what left since the first run, not since the last", () => {
+  let s = createSession("/p", "fallow")
+  s = reduce(s, { type: "run-started", at: 0 })
+  s = reduce(s, { type: "run-finished", at: 50, result: result(unused("a", 1), unused("b", 2), unused("c", 3)) })
+  assert.deepEqual(fixedIds(s), [])
+  s = reduce(s, { type: "run-finished", at: 90, result: result(unused("b", 2), unused("c", 3)) })
+  s = reduce(s, { type: "run-finished", at: 120, result: result(unused("c", 3)) })
+  assert.deepEqual(fixedIds(s).sort(), [unused("a", 0).id, unused("b", 0).id].sort())
+})
+
+test("a run reports its duration and a failed run keeps the last result", () => {
+  let s = reduce(createSession("/p", "fallow"), { type: "run-started", at: 100 })
+  s = reduce(s, { type: "run-finished", at: 340, result: result(unused("a", 1)) })
+  assert.deepEqual(s.run, { state: "done", finishedAt: 340, durationMs: 240 })
+  s = reduce(s, { type: "run-failed", at: 400, error: "fallow: not found" })
+  assert.equal(s.run.state, "failed")
+  assert.equal(s.result?.findings.length, 1)
+})
+
+test("focus drops when its finding is fixed and survives when it is not", () => {
+  let s = reduce(createSession("/p", "fallow"), { type: "run-finished", at: 1, result: result(unused("a", 1), unused("b", 2)) })
+  s = reduce(s, { type: "focus", findingId: unused("b", 0).id })
+  s = reduce(s, { type: "run-finished", at: 2, result: result(unused("b", 9)) })
+  assert.equal(s.focus, unused("b", 0).id)
+  s = reduce(s, { type: "run-finished", at: 3, result: result() })
+  assert.equal(s.focus, undefined)
+})
+
+test("notes are added and removed by id", () => {
+  const note = { id: "n1", author: "agent" as const, findingId: "f", body: "dead since v2", createdAt: "2026-12-20" }
+  let s = reduce(createSession("/p", "fallow"), { type: "note-added", note })
+  assert.equal(s.notes.length, 1)
+  s = reduce(s, { type: "note-removed", noteId: "n1" })
+  assert.equal(s.notes.length, 0)
+})

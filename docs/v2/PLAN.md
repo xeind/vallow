@@ -11,7 +11,7 @@ Decisions, 2026-12-20:
 | --- | --- |
 | Engine | fallow behind an `Engine` interface. Vallow owns the finding shape. An engine of our own can replace one check at a time later. |
 | Repo | Rewrite inside `xeind/vallow`. Tag the Go version `go-v1` first (needs approval), as rex-pack kept its Go code at `f133291`. |
-| Stack | `tui@0.5.2` + `scriptc@0.5.2`, Node 24, native binary. Pin both until vercel-labs/tui#254 lands. |
+| Stack | `tui@0.5.2` on Node 24. Ships on Node (option A in PROBES.md): Shiki and tree-sitter do not build native yet. Keep code native-clean; `scriptc@0.5.2` stays pinned for a later retry. |
 | vallow.nvim | Becomes a thin client of the session API in Wave 2. |
 | Team | Separate pi or Claude sessions in Rex panes. Each owns the files listed below. |
 
@@ -33,55 +33,24 @@ The core is the only place that changes state. The TUI reads the state and
 sends actions, like every other client. The same rule holds in Go v1:
 `View()` never changes the model.
 
-## Data shapes (Wave 0 fixes these; later changes go through REQUESTS.md)
+## Data shapes (core owns them; changes go through REQUESTS.md)
 
-```ts
-type Category = "dead-code" | "dupes" | "health" | "flags" | string
+The source of truth is `src/core/types.ts`. In short:
 
-interface Location { path: string; startLine: number; endLine: number; startCol?: number }
-
-interface Finding {
-  id: string            // stable hash of engine + rule + path + symbol + range; survives re-runs
-  engine: string        // "fallow"
-  rule: string          // engine's issue type, e.g. "unused-export"
-  category: Category
-  severity: "error" | "warn" | "info"
-  message: string
-  symbol?: string
-  at: Location
-  related?: Location[]  // clone group members, trace steps
-  fixable?: boolean
-}
-
-interface Note {        // Hunk's "comments": user or agent text pinned to a finding or a line
-  id: string
-  author: "user" | "agent"
-  findingId?: string
-  at?: Location
-  body: string
-  createdAt: string
-}
-
-interface Session {
-  id: string
-  root: string
-  engine: { name: string; version: string }
-  run: { state: "idle" | "running" | "failed"; startedAt?: string; durationMs?: number; error?: string }
-  findings: Finding[]
-  notes: Note[]
-  marks: Location[]     // agent highlights, like `hunk session highlight`
-  focus?: { findingId: string }
-  fixedThisSession: string[]   // ids that disappeared after a re-run
-}
-
-interface Engine {
-  name: string
-  version(root: string): Promise<string>
-  run(root: string, opts: { args: string[]; signal: AbortSignal }): Promise<Finding[]>
-  suppress?(f: Finding): Promise<{ path: string; line: number; text: string }>
-  explain?(rule: string): Promise<string>
-}
-```
+- `Finding` is a union on `type`: `dead-code`, `clone`, `complexity`,
+  `hotspot`, `target`. Each has `id`, `engine`, `rule` and `at`, plus its
+  own fields. `panelOf()` maps a finding to the Dead Code, Dupes or Health
+  panel.
+- `id` comes from `findingId()` in `src/core/id.ts`: a hash of the engine,
+  the rule, the path and the symbol, without line numbers where a symbol
+  exists. A finding keeps its id when you edit above it, so notes stay on it.
+- `Engine.run(root, { args, signal })` returns a `RunResult`: the engine
+  version, the time, the findings and the health score.
+- `Session` holds the run state, the last result, the first run's ids
+  (the baseline for "fixed"), notes and focus. Only `reduce()` in
+  `src/core/session.ts` changes it; `fixedIds()` lists what was fixed.
+- Not built yet, added when a session needs them: agent marks
+  (agent-api), `suppress` and `explain` on the engine (engine).
 
 ## Layout and file ownership
 
@@ -126,6 +95,10 @@ one line in `docs/v2/REQUESTS.md`: `[from → owner] file:line: change. Why: …
 4. Port `internal/fallow/runner.go` and `types.go` to `src/engines/fallow.ts`,
    with the Go parse tests' fixtures. Verify: the same counts as Go v1 on
    `~/dev/vallow.nvim/tests/fixture`.
+   **Done 2026-12-20:** 12 tests; counts match Go v1 on both reports
+   (`go run ./scratch/compare_go <report>`). v2 reads every array under
+   `check`, so it also shows `deprecated_exports_in_use` and
+   `package_cycles`, which Go v1's fixed list misses.
 
 Exit: verify passes, PROBES.md has four answers, and the fallow adapter
 returns `Finding[]`.
