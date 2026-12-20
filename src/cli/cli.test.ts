@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, realpathSync } from "node:fs"
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { createStore, type Store } from "../core/store.ts"
-import type { DeadCodeFinding, Engine, Finding, RunResult } from "../core/types.ts"
+import type { CloneFinding, DeadCodeFinding, Engine, Finding, RunResult } from "../core/types.ts"
 import { startSessionServer, type SessionServer } from "../session/server.ts"
 import { runCli, type CliIo } from "./index.ts"
 import { SKILL_TEXT } from "./skill.ts"
@@ -177,6 +177,60 @@ test("a rerun drops the marks of fixed findings", async () => {
     data.marks.map((m: { findingId: string }) => m.findingId),
     ["bbbb0002"],
   )
+})
+
+test("an audit run reports its summary and which findings the branch introduced", async () => {
+  assert.equal((await cli("session", "findings", "--introduced")).code, 1)
+  const audit = { base: "main", verdict: "fail", changedFiles: 12, introduced: ["bbbb0002"] }
+  store.dispatch({ type: "run-finished", at: 9, result: { engineVersion: "1", elapsedMs: 1, findings: first, audit } })
+
+  const get = JSON.parse((await cli("session", "get", "--json")).out)
+  assert.deepEqual(get.audit, audit)
+  assert.match((await cli("session", "get")).out, /^Audit: +vs main · fail · 1 introduced · 12 files$/m)
+
+  const all = JSON.parse((await cli("session", "findings", "--json")).out)
+  assert.deepEqual(
+    all.findings.map((f: { id: string; introduced: boolean }) => [f.id, f.introduced]),
+    [
+      ["aaaa0001", false],
+      ["bbbb0002", true],
+    ],
+  )
+  const added = await cli("session", "findings", "--introduced")
+  assert.equal(added.code, 0, added.err)
+  assert.match(added.out, /^ {2}\+ bbbb0002 /m)
+  assert.doesNotMatch(added.out, /aaaa0001/)
+  assert.equal((await cli("session", "get", "--introduced")).code, 2)
+})
+
+test("compare diffs two copies of a clone, with instance numbers from 1", async () => {
+  writeFileSync(join(root, "one.ts"), "// head\nfunction one(x) {\n  return x + 1\n}\n")
+  writeFileSync(join(root, "two.ts"), "function two(x) {\n  return x + 1\n}\n")
+  writeFileSync(join(root, "three.ts"), "function one(x) {\n  return x + 1\n}\n")
+  const clone: CloneFinding = {
+    id: "cccc0003", engine: "fake", rule: "duplicate-code", type: "clone", fingerprint: "f",
+    at: { path: "one.ts", line: 2, endLine: 4 },
+    instances: [
+      { path: "one.ts", line: 2, endLine: 4 },
+      { path: "two.ts", line: 1, endLine: 3 },
+      { path: "three.ts", line: 1, endLine: 3 },
+    ],
+    lines: 3, tokens: 9, actions: [],
+  }
+  store.dispatch({ type: "run-finished", at: 9, result: { engineVersion: "1", elapsedMs: 1, findings: [...first, clone] } })
+
+  const text = await cli("session", "compare", "--finding", "cccc0003")
+  assert.equal(text.code, 0, text.err)
+  assert.equal(text.out, "one.ts:2 ↔ two.ts:1 · 1 line differs\n~ 2: function one(x) {\n  → 1: function two(x) {\n  3:   return x + 1\n  4: }\n")
+
+  const same = JSON.parse((await cli("session", "compare", "--finding", "cccc0003", "--right", "3", "--json")).out)
+  assert.equal(same.differs, 0)
+  assert.deepEqual(same.right, { path: "three.ts", line: 1, endLine: 3 })
+
+  assert.equal((await cli("session", "compare", "--finding", "cccc0003", "--right", "4")).code, 1)
+  assert.equal((await cli("session", "compare", "--finding", "cccc0003", "--left", "2", "--right", "2")).code, 1)
+  assert.match((await cli("session", "compare", "--finding", "aaaa0001")).err, /not a clone/)
+  assert.equal((await cli("session", "compare", "--finding", "cccc0003", "--left", "0")).code, 2)
 })
 
 test("two live sessions need --repo or an id", async () => {

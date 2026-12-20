@@ -5,15 +5,19 @@
 import { unlinkSync } from "node:fs"
 import { createServer, type Socket } from "node:net"
 import { join } from "node:path"
+import { cloneDiff, type DiffRow } from "../analysis/clone_diff.ts"
 import { fixedIds } from "../core/session.ts"
 import { rerun, type Store } from "../core/store.ts"
-import { panelOf, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
+import { panelOf, type AuditSummary, type Delegation, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
+import { delegationPrompt, launchAgent, runCommand, type Launch, type Runner } from "./delegate.ts"
 import { ensurePrivateDir, sessionDir } from "./dir.ts"
 import { parseRequest, type SessionReply, type SessionRequest } from "./protocol.ts"
 
 export interface SessionServer {
   id: string
   path: string
+  /** Hands findings to pi beside Vallow (or returns the prompt outside Rex) and records the delegation. */
+  delegate(findingIds: string[]): Promise<Launch>
   close(): Promise<void>
 }
 
@@ -23,6 +27,10 @@ export interface ServerOptions {
   /** Engine arguments for `rerun`, the same ones the TUI runs with. */
   args?: string[]
   dir?: string
+  /** Where REX_BLOCK is read; tests replace it. */
+  env?: NodeJS.ProcessEnv
+  /** Runs `rex split`; tests replace it. */
+  runner?: Runner
 }
 
 export interface SessionInfo {
@@ -36,6 +44,8 @@ export interface SessionInfo {
   marks: number
   fixed: number
   focus: string | null
+  /** Set when the run compared a branch with its base. */
+  audit: AuditSummary | null
 }
 
 function newId(): string {
@@ -49,7 +59,7 @@ export async function startSessionServer(opts: ServerOptions): Promise<SessionSe
   ensurePrivateDir(dir)
   const id = newId()
   const path = join(dir, `${id}.sock`)
-  const handle = createHandler(id, opts)
+  const { handle, delegate } = createHandler(id, opts)
   let sockets: Socket[] = []
 
   const server = createServer((socket) => {
@@ -86,6 +96,7 @@ export async function startSessionServer(opts: ServerOptions): Promise<SessionSe
   return {
     id,
     path,
+    delegate,
     close: () =>
       new Promise<void>((resolve) => {
         for (const s of sockets) s.destroy()
@@ -99,9 +110,44 @@ export async function startSessionServer(opts: ServerOptions): Promise<SessionSe
   }
 }
 
-function createHandler(id: string, opts: ServerOptions): (line: string) => Promise<SessionReply> {
+interface Handler {
+  handle(line: string): Promise<SessionReply>
+  delegate(findingIds: string[]): Promise<Launch>
+}
+
+/** Resolves once no run is in progress. */
+function runIdle(store: Store): Promise<void> {
+  if (store.get().run.state !== "running") return Promise.resolve()
+  return new Promise((resolve) => {
+    const stop = store.subscribe((s) => {
+      if (s.run.state === "running") return
+      stop()
+      resolve()
+    })
+  })
+}
+
+function createHandler(id: string, opts: ServerOptions): Handler {
   const { store, engine } = opts
   const args = opts.args ?? []
+
+  async function startDelegation(findingIds: string[]): Promise<{ launch: Launch; delegation: Delegation }> {
+    const s = store.get()
+    const findings: Finding[] = []
+    for (const fid of findingIds) {
+      const f = findingById(s, fid)
+      if (!f) throw new Error(`no finding ${fid} in the last run`)
+      findings.push(f)
+    }
+    if (findings.length === 0) throw new Error("nothing to delegate")
+    const delegationId = nextId("d", s.delegations)
+    const prompt = delegationPrompt({ root: s.root, sessionId: id, delegationId, findings })
+    const launch = await launchAgent(s.root, prompt, opts.env ?? process.env, opts.runner ?? runCommand)
+    const delegation: Delegation = { id: delegationId, findingIds: findings.map((f) => f.id), agent: "pi", pane: launch.pane, startedAt: Date.now() }
+    store.dispatch({ type: "delegated", delegation })
+    return { launch, delegation }
+  }
+  const delegate = async (findingIds: string[]): Promise<Launch> => (await startDelegation(findingIds)).launch
 
   const info = (s: Session): SessionInfo => ({
     id,
@@ -114,6 +160,7 @@ function createHandler(id: string, opts: ServerOptions): (line: string) => Promi
     marks: s.marks.length,
     fixed: fixedIds(s).length,
     focus: s.focus ?? null,
+    audit: s.result?.audit ?? null,
   })
 
   const findingById = (s: Session, findingId: string): Finding | undefined =>
@@ -125,9 +172,14 @@ function createHandler(id: string, opts: ServerOptions): (line: string) => Promi
       case "get":
         return { ok: true, data: info(s), text: formatInfo(info(s)) }
       case "findings": {
-        const findings = (s.result?.findings ?? []).map((f) => ({ ...f, panel: panelOf(f) }))
-        const data = { run: s.run, focus: s.focus ?? null, fixed: fixedIds(s), findings, notes: s.notes, marks: s.marks }
-        return { ok: true, data, text: formatFindings(s) }
+        const audit = s.result?.audit
+        if (req.introduced && !audit) return { ok: false, error: "--introduced needs an audit run (vallow --base <ref>)" }
+        const shown = (s.result?.findings ?? []).filter((f) => !req.introduced || audit?.introduced.includes(f.id))
+        const findings = shown.map((f) =>
+          audit ? { ...f, panel: panelOf(f), introduced: audit.introduced.includes(f.id) } : { ...f, panel: panelOf(f) },
+        )
+        const data = { run: s.run, focus: s.focus ?? null, fixed: fixedIds(s), audit: audit ?? null, findings, notes: s.notes, marks: s.marks }
+        return { ok: true, data, text: formatFindings(s, shown) }
       }
       case "navigate": {
         const f = findingById(s, req.findingId)
@@ -169,16 +221,50 @@ function createHandler(id: string, opts: ServerOptions): (line: string) => Promi
         const cleared = before - store.get().marks.length
         return { ok: true, data: { cleared }, text: `cleared ${cleared} mark${cleared === 1 ? "" : "s"}` }
       }
+      case "compare": {
+        const f = findingById(s, req.findingId)
+        if (!f) return { ok: false, error: `no finding ${req.findingId} in the last run` }
+        if (f.type !== "clone") return { ok: false, error: `${f.id} is not a clone (${f.rule})` }
+        const a = f.instances[req.left - 1]
+        const b = f.instances[req.right - 1]
+        if (!a || !b || req.left === req.right)
+          return { ok: false, error: `pick two different instances from 1 to ${f.instances.length}` }
+        const rows = await cloneDiff(s.root, a, b)
+        const differs = rows.filter((r) => r.kind !== "same").length
+        const title = `${a.path}:${a.line} ↔ ${b.path}:${b.line} · ${differs} line${differs === 1 ? "" : "s"} differ${differs === 1 ? "s" : ""}`
+        const data = { findingId: f.id, instances: f.instances.length, left: a, right: b, differs, rows }
+        return { ok: true, data, text: [title, ...rows.map(diffRowText)].join("\n") }
+      }
       case "rerun": {
+        if (req.delegation !== undefined) {
+          const d = s.delegations.find((x) => x.id === req.delegation)
+          if (!d) return { ok: false, error: `no delegation ${req.delegation}` }
+          if (d.outcome) return { ok: false, error: `${d.id} is already settled` }
+          // A run already going may predate the agent's edits: wait it out, then run.
+          await runIdle(store)
+          await rerun(store, engine, args)
+          const run = store.get().run
+          if (run.state !== "done") return { ok: false, error: `run ${run.state}${run.state === "failed" ? `: ${run.error}` : ""}; ${d.id} stays open` }
+          store.dispatch({ type: "delegation-settled", id: d.id, at: Date.now() })
+          const settled = store.get().delegations.find((x) => x.id === d.id)
+          const outcome = settled?.outcome ?? { at: 0, fixed: [], remaining: d.findingIds }
+          const text = `${d.id}: fixed ${outcome.fixed.join(", ") || "none"}; remaining ${outcome.remaining.join(", ") || "none"}`
+          return { ok: true, data: { ...info(store.get()), delegation: settled ?? d }, text }
+        }
         const wasRunning = s.run.state === "running"
         await rerun(store, engine, args)
         const after = info(store.get())
         return { ok: true, data: after, text: wasRunning ? "a run is already in progress" : formatInfo(after) }
       }
+      case "delegate": {
+        const { launch, delegation } = await startDelegation(req.findingIds)
+        const text = launch.pane !== null ? `${delegation.id} handed to pi in ${launch.pane}` : launch.prompt
+        return { ok: true, data: { delegation, ...launch }, text }
+      }
     }
   }
 
-  return async (line) => {
+  const handle = async (line: string): Promise<SessionReply> => {
     const req = parseRequest(line)
     if (typeof req === "string") return { ok: false, error: req }
     try {
@@ -187,6 +273,7 @@ function createHandler(id: string, opts: ServerOptions): (line: string) => Promi
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
     }
   }
+  return { handle, delegate }
 }
 
 /** agent-1, agent-2, … or mark-1, …: one more than the highest id with that prefix. */
@@ -227,22 +314,44 @@ function formatInfo(i: SessionInfo): string {
     `Run:     ${runText(i.run)}`,
     `Counts:  ${i.findings} findings, ${i.fixed} fixed, ${i.notes} notes, ${i.marks} marks`,
     `Focus:   ${i.focus ?? "-"}`,
+    ...(i.audit ? [`Audit:   ${auditText(i.audit)}`] : []),
   ].join("\n")
 }
 
-function formatFindings(s: Session): string {
-  const findings = s.result?.findings ?? []
-  if (findings.length === 0) return `no findings (run: ${runText(s.run)})`
-  return findings
-    .map((f) => {
+/** One diff row as text: "  " same, "~ " changed (left → right), "- " left only, "+ " right only. */
+function diffRowText(r: DiffRow): string {
+  const l = r.left ? `${r.left.line}: ${r.left.text}` : ""
+  const rt = r.right ? `${r.right.line}: ${r.right.text}` : ""
+  switch (r.kind) {
+    case "same":
+      return `  ${l}`
+    case "changed":
+      return `~ ${l}\n  → ${rt}`
+    case "left":
+      return `- ${l}`
+    case "right":
+      return `+ ${rt}`
+  }
+}
+
+function auditText(a: AuditSummary): string {
+  return `vs ${a.base} · ${a.verdict} · ${a.introduced.length} introduced · ${a.changedFiles} files`
+}
+
+function formatFindings(s: Session, findings: Finding[]): string {
+  const audit = s.result?.audit
+  const head = audit ? [auditText(audit)] : []
+  if (findings.length === 0) return [...head, `no findings (run: ${runText(s.run)})`].join("\n")
+  const rows = findings.map((f) => {
       const mark = f.id === s.focus ? ">" : " "
+      const added = audit ? (audit.introduced.includes(f.id) ? "+ " : "  ") : ""
       const notes = s.notes.filter((n) => n.findingId === f.id).length
       const noteText = notes > 0 ? `  [${notes} note${notes === 1 ? "" : "s"}]` : ""
       const tones = s.marks.filter((m) => m.findingId === f.id).map((m) => m.tone)
       const markText = tones.length > 0 ? `  {${tones.join(",")}}` : ""
-      return `${mark} ${f.id}  ${panelOf(f)}  ${f.rule}  ${where(f)}${noteText}${markText}`
+      return `${mark} ${added}${f.id}  ${panelOf(f)}  ${f.rule}  ${where(f)}${noteText}${markText}`
     })
-    .join("\n")
+  return [...head, ...rows].join("\n")
 }
 
 function formatNotes(notes: Note[]): string {

@@ -25,19 +25,21 @@ const defaultIo: CliIo = {
 export const USAGE = `Usage:
   vallow session list [--json]
   vallow session get [<session-id> | --repo <path>] [--json]
-  vallow session findings [<session-id> | --repo <path>] [--json]
+  vallow session findings [<session-id> | --repo <path>] [--introduced] [--json]
   vallow session navigate [<session-id> | --repo <path>] --finding <id> [--json]
   vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--json]
   vallow session note list [<session-id> | --repo <path>] [--json]
   vallow session note rm [<session-id> | --repo <path>] <note-id> [--json]
   vallow session mark add [<session-id> | --repo <path>] --finding <id> [--tone <tone>] [--label <text>] [--focus] [--json]
   vallow session mark clear [<session-id> | --repo <path>] [--finding <id>] [--json]
-  vallow session rerun [<session-id> | --repo <path>] [--json]
+  vallow session compare [<session-id> | --repo <path>] --finding <clone-id> [--left <n>] [--right <n>] [--json]
+  vallow session delegate [<session-id> | --repo <path>] --finding <id> [--finding <id> ...] [--json]
+  vallow session rerun [<session-id> | --repo <path>] [--delegation <id>] [--json]
   vallow skill show
 
 With one live session, the session is chosen for you.`
 
-const VALUE_FLAGS = ["--repo", "--finding", "--body", "--tone", "--label"]
+const VALUE_FLAGS = ["--repo", "--finding", "--body", "--tone", "--label", "--left", "--right", "--delegation"]
 const RERUN_TIMEOUT_MS = 10 * 60 * 1000
 
 interface Args {
@@ -45,10 +47,13 @@ interface Args {
   flags: Map<string, string>
   json: boolean
   focus: boolean
+  introduced: boolean
+  /** Every --finding, in order: delegate takes several. */
+  findings: string[]
 }
 
 function parseArgs(argv: string[]): Args | string {
-  const args: Args = { positionals: [], flags: new Map(), json: false, focus: false }
+  const args: Args = { positionals: [], flags: new Map(), json: false, focus: false, introduced: false, findings: [] }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? ""
     if (a === "--json") {
@@ -57,6 +62,10 @@ function parseArgs(argv: string[]): Args | string {
     }
     if (a === "--focus") {
       args.focus = true
+      continue
+    }
+    if (a === "--introduced") {
+      args.introduced = true
       continue
     }
     if (!a.startsWith("--")) {
@@ -68,6 +77,7 @@ function parseArgs(argv: string[]): Args | string {
     if (!VALUE_FLAGS.includes(name)) return `unknown option ${name}`
     const value = eq >= 0 ? a.slice(eq + 1) : argv[++i]
     if (value === undefined) return `${name} needs a value`
+    if (name === "--finding") args.findings.push(value)
     args.flags.set(name, value)
   }
   return args
@@ -108,9 +118,14 @@ function buildRequest(command: string[], args: Args): { req: SessionRequest; res
     case "get":
       return { req: { op: "get" }, rest: p }
     case "findings":
-      return { req: { op: "findings" }, rest: p }
-    case "rerun":
-      return { req: { op: "rerun" }, rest: p }
+      return { req: args.introduced ? { op: "findings", introduced: true } : { op: "findings" }, rest: p }
+    case "rerun": {
+      const delegation = args.flags.get("--delegation")
+      return { req: delegation ? { op: "rerun", delegation } : { op: "rerun" }, rest: p }
+    }
+    case "delegate":
+      if (args.findings.length === 0) return "delegate needs --finding <id>"
+      return { req: { op: "delegate", findingIds: args.findings }, rest: p }
     case "note list":
       return { req: { op: "note-list" }, rest: p }
     case "navigate":
@@ -125,6 +140,14 @@ function buildRequest(command: string[], args: Args): { req: SessionRequest; res
       if (!tone) return `--tone must be one of ${MARK_TONES.join(", ")}`
       const label = args.flags.get("--label")
       return { req: label ? { op: "mark-add", findingId: finding, tone, label } : { op: "mark-add", findingId: finding, tone }, rest: p }
+    }
+    case "compare": {
+      if (!finding) return "compare needs --finding <clone-id>"
+      const left = Number(args.flags.get("--left") ?? "1")
+      const right = Number(args.flags.get("--right") ?? "2")
+      if (!Number.isInteger(left) || !Number.isInteger(right) || left < 1 || right < 1)
+        return "--left and --right are instance numbers from 1"
+      return { req: { op: "compare", findingId: finding, left, right }, rest: p }
     }
     case "mark clear":
       return { req: finding ? { op: "mark-clear", findingId: finding } : { op: "mark-clear" }, rest: p }
@@ -180,13 +203,18 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     io.err("vallow: --focus works only with mark add")
     return 2
   }
+  if (args.introduced && built.req.op !== "findings") {
+    io.err("vallow: --introduced works only with findings")
+    return 2
+  }
 
   const session = await selectSession(io, built.rest[0], args.flags.get("--repo"))
   if (typeof session === "string") {
     io.err(`vallow: ${session}`)
     return 1
   }
-  const reply = await request(session.path, built.req, built.req.op === "rerun" ? RERUN_TIMEOUT_MS : 5000)
+  const slow = built.req.op === "rerun" || built.req.op === "delegate"
+  const reply = await request(session.path, built.req, slow ? RERUN_TIMEOUT_MS : 5000)
   if (!reply.ok) {
     io.err(`vallow: ${reply.error}`)
     return 1

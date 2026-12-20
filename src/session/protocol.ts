@@ -8,14 +8,19 @@ export const MARK_TONES: readonly MarkTone[] = ["info", "warning", "error", "dim
 
 export type SessionRequest =
   | { op: "get" }
-  | { op: "findings" }
+  /** introduced: only what the branch added, in an audit run. */
+  | { op: "findings"; introduced?: true }
   | { op: "navigate"; findingId: string }
   | { op: "note-add"; findingId: string; body: string }
   | { op: "note-list" }
   | { op: "note-rm"; noteId: string }
-  | { op: "rerun" }
+  /** delegation: the run settles that delegation (the agent's own re-run). */
+  | { op: "rerun"; delegation?: string }
+  | { op: "delegate"; findingIds: string[] }
   | { op: "mark-add"; findingId: string; tone: MarkTone; label?: string }
   | { op: "mark-clear"; findingId?: string }
+  /** left and right: 1-based instance numbers of a clone; 1 and 2 by default. */
+  | { op: "compare"; findingId: string; left: number; right: number }
 
 export type SessionReply = { ok: true; data: unknown; text: string } | { ok: false; error: string }
 
@@ -28,6 +33,11 @@ function nonEmpty(o: Record<string, unknown>, key: string): string | undefined {
   return typeof v === "string" && v.trim() !== "" ? v : undefined
 }
 
+function instanceNumber(v: unknown, fallback: number): number | undefined {
+  if (v === undefined) return fallback
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : undefined
+}
+
 /** Checks a request line by hand; returns the error text when it is not valid. */
 export function parseRequest(line: string): SessionRequest | string {
   let o: unknown
@@ -38,11 +48,25 @@ export function parseRequest(line: string): SessionRequest | string {
   }
   if (!isObject(o)) return "request is not an object"
   switch (o["op"]) {
-    case "get":
     case "findings":
+      return o["introduced"] === true ? { op: "findings", introduced: true } : { op: "findings" }
+    case "get":
     case "note-list":
-    case "rerun":
       return { op: o["op"] }
+    case "rerun": {
+      const delegation = nonEmpty(o, "delegation")
+      return delegation ? { op: "rerun", delegation } : { op: "rerun" }
+    }
+    case "delegate": {
+      const ids = o["findingIds"]
+      if (!Array.isArray(ids) || ids.length === 0) return "delegate needs findingIds"
+      const findingIds: string[] = []
+      for (const id of ids) {
+        if (typeof id !== "string" || id.trim() === "") return "delegate findingIds must be non-empty strings"
+        findingIds.push(id)
+      }
+      return { op: "delegate", findingIds }
+    }
     case "navigate": {
       const findingId = nonEmpty(o, "findingId")
       return findingId ? { op: "navigate", findingId } : "navigate needs findingId"
@@ -65,6 +89,14 @@ export function parseRequest(line: string): SessionRequest | string {
     case "mark-clear": {
       const findingId = nonEmpty(o, "findingId")
       return findingId ? { op: "mark-clear", findingId } : { op: "mark-clear" }
+    }
+    case "compare": {
+      const findingId = nonEmpty(o, "findingId")
+      if (!findingId) return "compare needs findingId"
+      const left = instanceNumber(o["left"], 1)
+      const right = instanceNumber(o["right"], 2)
+      if (left === undefined || right === undefined) return "compare left and right are instance numbers from 1"
+      return { op: "compare", findingId, left, right }
     }
     case "note-rm": {
       const noteId = nonEmpty(o, "noteId")

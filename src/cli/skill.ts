@@ -40,14 +40,16 @@ Every command but \`list\` takes one of:
 \`\`\`bash
 vallow session list [--json]
 vallow session get [<session-id> | --repo <path>] [--json]
-vallow session findings [<session-id> | --repo <path>] [--json]
+vallow session findings [<session-id> | --repo <path>] [--introduced] [--json]
 vallow session navigate [<session-id> | --repo <path>] --finding <id> [--json]
 vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--json]
 vallow session note list [<session-id> | --repo <path>] [--json]
 vallow session note rm [<session-id> | --repo <path>] <note-id> [--json]
 vallow session mark add [<session-id> | --repo <path>] --finding <id> [--tone <tone>] [--label <text>] [--focus] [--json]
 vallow session mark clear [<session-id> | --repo <path>] [--finding <id>] [--json]
-vallow session rerun [<session-id> | --repo <path>] [--json]
+vallow session compare [<session-id> | --repo <path>] --finding <clone-id> [--left <n>] [--right <n>] [--json]
+vallow session delegate [<session-id> | --repo <path>] --finding <id> [--finding <id> ...] [--json]
+vallow session rerun [<session-id> | --repo <path>] [--delegation <id>] [--json]
 \`\`\`
 
 - \`findings --json\` returns \`{ run, focus, fixed, findings, notes }\`. Each
@@ -57,11 +59,40 @@ vallow session rerun [<session-id> | --repo <path>] [--json]
 - A finding id stays the same across re-runs while the finding exists, so
   notes stay on it after edits above it.
 - \`fixed\` lists ids from the first run that the latest run no longer reports.
+- When the user started \`vallow --base <ref>\` (branch review), \`audit\` is
+  \`{ base, verdict, changedFiles, introduced }\` and each finding has
+  \`introduced: true|false\`. \`findings --introduced\` lists only what the
+  branch added: start there when asked "what did my branch add?". Outside
+  an audit run, \`audit\` is null.
 - \`navigate\` and \`note add\` accept only ids from the last run.
 - Agent notes get ids \`agent-1\`, \`agent-2\`, …; \`note rm\` takes that id.
 - \`rerun\` waits for the run to finish and prints the new counts. If a run
   is already going, it says so and returns.
 - Quote \`--body\` and \`--label\` defensively in the shell.
+
+### Comparing duplicate copies
+
+\`compare\` diffs two copies of a duplicated block (a \`clone\` finding):
+instances 1 and 2 by default, \`--left\`/\`--right\` pick others (1-based, as
+listed in the finding's \`instances\`). Text rows start with two spaces (same),
+\`~\` (changed, the right side follows on a \`→\` line), \`-\` (left only) or \`+\`
+(right only). \`--json\` returns \`{ left, right, differs, rows }\`; each row has
+\`kind\` and \`left\`/\`right\` as \`{ line, text }\`. Read it before you suggest
+extracting the copies into one function: what differs becomes its parameters.
+
+### Delegated findings
+
+The user can hand findings to an agent (\`p\` in Vallow, or \`vallow session
+delegate\`). That agent starts with a prompt naming the session id and a
+delegation id such as \`d-1\`. If you are that agent:
+
+- Fix only the findings named, then leave one note per finding saying what
+  you changed.
+- Finish with \`vallow session rerun <session-id> --delegation <id>\`. It runs
+  the engine, waits for it, and prints which findings are fixed and which
+  remain. The user sees the same result on the rows. A plain \`rerun\` does
+  not settle the delegation.
+- A failed run leaves the delegation open; fix the cause and run it again.
 
 ### Marks
 
