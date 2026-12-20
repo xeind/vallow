@@ -71,6 +71,32 @@ export type TraceTarget =
   | { type: "dependency"; name: string }
   | { type: "path"; from: string; to: string }
 
+/** One fix `fallow fix` plans. `type` is fallow's own: remove_export, remove_dependency, add_ignore_exports, skipped. */
+export interface FixPlan {
+  /** The dead-code finding the fix removes, when one of the findings passed in matches. */
+  findingId?: string
+  type: string
+  /** `line` is 0 when the fix has none (a dependency, a created config file). */
+  at: { path: string; line: number }
+  /** Export or package name. */
+  name?: string
+  status: "planned" | "skipped"
+  skipReason?: string
+}
+
+/** Whole-file text before and after a fix. `before` is "" for a file the fix creates. */
+export interface FileEdit {
+  /** Relative to the project root. */
+  path: string
+  before: string
+  after: string
+}
+
+export interface FixPreview {
+  plans: FixPlan[]
+  files: FileEdit[]
+}
+
 /** Everything fallow knows about one file, from `fallow inspect --file`. */
 export interface Inspection {
   file: string

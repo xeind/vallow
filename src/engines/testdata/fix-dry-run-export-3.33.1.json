@@ -1,0 +1,1 @@
+{"dry_run":true,"fixes":[{"type":"remove_export","path":"src/b.ts","line":7,"name":"useA"}],"total_fixed":0,"skipped":0,"skipped_content_changed":0,"skipped_mixed_line_endings":0,"skipped_low_confidence_exports":0,"skipped_low_confidence_dependencies":0,"skipped_low_confidence_members":0}
