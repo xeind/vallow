@@ -1,7 +1,8 @@
 // The user's config file: JSON at $VALLOW_CONFIG, else
 // $XDG_CONFIG_HOME/vallow/config.json, else ~/.config/vallow/config.json.
 //
-//   { "keybindings": { "finding.open": ["o", "enter"], "app.quit": "x" } }
+//   { "keybindings": { "finding.open": ["o", "enter"], "app.quit": "x" },
+//     "theme": "nightingale", "motion": "off" }
 //
 // Parsed by hand (a native build checks casts at run time). A bad entry is
 // reported as an issue and skipped; a bad file never stops the app.
@@ -12,7 +13,18 @@ import { join } from "node:path"
 export interface Config {
   /** Command id to the keys that replace its defaults. */
   keybindings: Record<string, string[]>
+  /** A theme name; wins over the one picked with T. */
+  theme?: string
+  /** "off" shows each animation's end state at once. VALLOW_MOTION=off wins over it. */
+  motion: "on" | "off"
 }
+
+export interface ParseOptions {
+  /** Known theme names (look's themeNames()); a theme outside it is an issue. */
+  themes?: readonly string[]
+}
+
+const empty = (): Config => ({ keybindings: {}, motion: "on" })
 
 export function configPath(env: Record<string, string | undefined> = process.env): string {
   if (env["VALLOW_CONFIG"]) return env["VALLOW_CONFIG"]
@@ -20,8 +32,8 @@ export function configPath(env: Record<string, string | undefined> = process.env
   return join(base, "vallow", "config.json")
 }
 
-export function parseConfig(text: string): { config: Config; issues: string[] } {
-  const config: Config = { keybindings: {} }
+export function parseConfig(text: string, opts: ParseOptions = {}): { config: Config; issues: string[] } {
+  const config = empty()
   const issues: string[] = []
   let raw: unknown
   try {
@@ -30,7 +42,17 @@ export function parseConfig(text: string): { config: Config; issues: string[] } 
     return { config, issues: [`not JSON: ${e instanceof Error ? e.message : String(e)}`] }
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { config, issues: ["expected an object"] }
-  const bindings = (raw as Record<string, unknown>)["keybindings"]
+  const o = raw as Record<string, unknown>
+  const theme = o["theme"]
+  if (theme !== undefined) {
+    if (typeof theme !== "string") issues.push("theme: expected a theme name")
+    else if (opts.themes && !opts.themes.includes(theme)) issues.push(`theme: unknown theme "${theme}"; one of ${opts.themes.join(", ")}`)
+    else config.theme = theme
+  }
+  const motion = o["motion"]
+  if (motion === "off") config.motion = "off"
+  else if (motion !== undefined && motion !== "on") issues.push('motion: expected "on" or "off"')
+  const bindings = o["keybindings"]
   if (bindings === undefined) return { config, issues }
   if (typeof bindings !== "object" || bindings === null || Array.isArray(bindings)) {
     return { config, issues: ["keybindings: expected an object of command id to keys"] }
@@ -47,14 +69,14 @@ export function parseConfig(text: string): { config: Config; issues: string[] } 
 }
 
 /** A missing file is the default config, without an issue. */
-export function loadConfig(path: string = configPath()): { config: Config; issues: string[] } {
+export function loadConfig(path: string = configPath(), opts: ParseOptions = {}): { config: Config; issues: string[] } {
   let text: string
   try {
     text = readFileSync(path, "utf8")
   } catch (e) {
-    if (e instanceof Error && "code" in e && e.code === "ENOENT") return { config: { keybindings: {} }, issues: [] }
-    return { config: { keybindings: {} }, issues: [`${path}: ${e instanceof Error ? e.message : String(e)}`] }
+    if (e instanceof Error && "code" in e && e.code === "ENOENT") return { config: empty(), issues: [] }
+    return { config: empty(), issues: [`${path}: ${e instanceof Error ? e.message : String(e)}`] }
   }
-  const { config, issues } = parseConfig(text)
+  const { config, issues } = parseConfig(text, opts)
   return { config, issues: issues.map((i) => `${path}: ${i}`) }
 }

@@ -8,11 +8,16 @@ export interface DiffEnv {
   PAGER?: string | undefined
 }
 
-/** `path` is relative to `root`, where the command runs. */
+export const DIFF_LABEL = "vallow-diff"
+
+/** `path` is relative to `root`, where the command runs. Inside Rex, the split's --json reply names the new pane. */
 export function diffLaunch(env: DiffEnv, root: string, base: string, path: string): EditorLaunch {
   if (env.REX_BLOCK) {
     return {
-      argv: ["rex", "split", "-b", env.REX_BLOCK, "--split=right", "-c", root, "--", "hunk", "diff", base, "--", path],
+      argv: [
+        "rex", "split", "-b", env.REX_BLOCK, "--split=right", "-c", root, "--label", DIFF_LABEL, "--json",
+        "--", "hunk", "diff", base, "--", path,
+      ],
       takesTerminal: false,
     }
   }

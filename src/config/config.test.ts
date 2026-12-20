@@ -18,12 +18,24 @@ test("keybindings take a key or a list; bad entries are issues, not errors", () 
 
 test("a file that is not JSON gives the default config and one issue", () => {
   const { config, issues } = parseConfig("{ nope")
-  assert.deepEqual(config, { keybindings: {} })
+  assert.deepEqual(config, { keybindings: {}, motion: "on" })
   assert.equal(issues.length, 1)
 })
 
 test("a missing file is the default config without an issue", () => {
-  assert.deepEqual(loadConfig("/nonexistent/vallow.json"), { config: { keybindings: {} }, issues: [] })
+  assert.deepEqual(loadConfig("/nonexistent/vallow.json"), { config: { keybindings: {}, motion: "on" }, issues: [] })
+})
+
+test("theme is checked against the known names; motion takes on or off", () => {
+  const themes = ["terminal", "nightingale", "nord"]
+  assert.deepEqual(parseConfig(JSON.stringify({ theme: "nord", motion: "off" }), { themes }), {
+    config: { keybindings: {}, theme: "nord", motion: "off" },
+    issues: [],
+  })
+  assert.deepEqual(parseConfig(JSON.stringify({ theme: "sepia", motion: "slow" }), { themes }), {
+    config: { keybindings: {}, motion: "on" },
+    issues: ['theme: unknown theme "sepia"; one of terminal, nightingale, nord', 'motion: expected "on" or "off"'],
+  })
 })
 
 test("loadConfig reads the file and names it in issues", () => {

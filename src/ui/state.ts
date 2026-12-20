@@ -16,7 +16,7 @@ export interface PanelView {
 }
 
 /** help: the key overlay. menu: the action menu for the selected finding. */
-export type Overlay = "help" | "menu"
+export type Overlay = "help" | "menu" | "palette" | "themes"
 
 export interface Toast {
   id: number
@@ -46,6 +46,12 @@ export interface ViewState {
   /** Filter for the focused panel; editing means keys type into it. */
   filter: { text: string; editing: boolean }
   overlay?: Overlay
+  /** The T picker: the theme it opened with (esc goes back to it) and the highlighted row. */
+  themePicker: { opened: string; index: number }
+  /** Rows the help overlay is scrolled down. */
+  helpScroll: number
+  /** The : palette's typed text and highlighted match. */
+  palette: { query: string; index: number }
   /** Newest last. */
   toasts: readonly Toast[]
   /** Suppressions this session inserted, newest last. */
@@ -54,6 +60,8 @@ export interface ViewState {
   watching: boolean
   /** Draw notes an agent wrote; the user's own notes always show. */
   agentNotesShown: boolean
+  /** The first start on this machine: show the hint line of the keys that matter. */
+  firstRunHint: boolean
   /** In a branch review (Session.result.audit), list only what the branch introduced. */
   introducedOnly: boolean
   /** The preview compares two copies of this clone; pair indexes pairsOf(copies). */
@@ -80,6 +88,10 @@ export function initialView(): ViewState {
     watching: false,
     agentNotesShown: true,
     introducedOnly: true,
+    firstRunHint: false,
+    palette: { query: "", index: 0 },
+    helpScroll: 0,
+    themePicker: { opened: "", index: 0 },
   }
 }
 

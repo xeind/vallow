@@ -8,8 +8,10 @@ import type { Key } from "tui"
 import { rerun } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
 import { panelOf, type Engine, type Location, type Panel } from "../core/types.ts"
-import type { Launch } from "../session/delegate.ts"
+import { runCommand as runProcess, splitBlockId, type Launch, type Runner } from "../session/delegate.ts"
 import { diffLaunch } from "./flows/diff.ts"
+import { updateState } from "../config/state.ts"
+import { rememberView } from "./flows/remember.ts"
 import { editorLaunch, type EditorLaunch } from "./flows/editor.ts"
 import { suppressEdit } from "../engines/suppress.ts"
 import { removeSuppression, writeSuppression } from "./flows/suppress.ts"
@@ -35,6 +37,8 @@ export interface AppControl {
   copy(text: string): void
   /** Rows the focused list shows: the page for ctrl+d and ctrl+u. */
   listRows(): number
+  /** How far the help overlay can scroll: its rows minus the rows it shows. Absent: helpEntries().length. */
+  helpMaxScroll?(): number
   /** Stops drawing, runs fn with the terminal, then draws again. */
   handOff(fn: () => void): Promise<void>
 }
@@ -56,12 +60,18 @@ export interface Ctx {
    * are off without it.
    */
   delegate?: (findingIds: string[]) => Promise<Launch>
+  /** look's themes, in picker order (terminal, dark, light). T is off without them. */
+  themes?: { names(): readonly string[]; current(): string; set(name: string): void }
+  /** state.json (statePath()); quit saves the project's view there. Absent: nothing is saved. */
+  statePath?: string
+  /** Runs a command and returns its stdout (rex block close, rex split --json); agent-api's runCommand when absent. */
+  runCommand?: Runner
   /** Runs an editor, diff or pager; `launch` when absent. Tests record the command instead. */
   launch?: (l: EditorLaunch, cwd: string) => Promise<Error | undefined>
 }
 
 /** Where keys go: an open filter, overlay or menu takes them before the panels. */
-export type Mode = "normal" | "filter" | "menu" | "help"
+export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes"
 
 export type CommandGroup = "Panels" | "Move" | "Finding" | "View" | "App"
 
@@ -82,6 +92,8 @@ export function modeOf(v: ViewState): Mode {
   if (v.filter.editing) return "filter"
   if (v.overlay === "help") return "help"
   if (v.overlay === "menu") return "menu"
+  if (v.overlay === "palette") return "palette"
+  if (v.overlay === "themes") return "themes"
   return "normal"
 }
 
@@ -202,17 +214,35 @@ function scrollPreview(ctx: Ctx, delta: number): void {
 }
 
 /** Re-runs the engine and says how it went: the time and the change in findings. */
-export async function runEngine(ctx: Ctx): Promise<void> {
+/**
+ * Re-runs the engine and says how it went: the time and the change in
+ * findings. `lead` replaces that change for a run after Vallow's own edit
+ * (a suppression is not a fix), so the toast says what happened and how to undo it.
+ */
+export async function runEngine(ctx: Ctx, lead?: string): Promise<void> {
   const before = ctx.store.get().result?.findings.length
+  const hadRows = rowsOf(ctx.store.get(), ctx.view).length > 0
   await rerun(ctx.store, ctx.engine, ctx.args ?? [])
   const s = ctx.store.get()
   if (s.run.state === "failed") return toast(ctx, s.run.error, "error")
   if (s.run.state !== "done") return
   const after = s.result?.findings.length ?? 0
+  clampCursor(ctx)
+  if (hadRows && rowsOf(s, ctx.view).length === 0) focusNextWithRows(ctx)
+  if (lead) return toast(ctx, `${lead} · checked in ${s.run.durationMs}ms`)
   const delta =
     before === undefined || before === after ? "" : after < before ? ` · ${before - after} fixed` : ` · ${after - before} new`
-  clampCursor(ctx)
   toast(ctx, `refreshed in ${s.run.durationMs}ms${delta}`, after < (before ?? after) ? "success" : "info")
+}
+
+/** The run emptied the focused panel (its last finding fixed): go to the next one with findings. */
+function focusNextWithRows(ctx: Ctx): void {
+  const s = ctx.store.get()
+  const i = PANELS.indexOf(ctx.view.panel)
+  for (let k = 1; k < PANELS.length; k++) {
+    const panel = PANELS[(i + k) % PANELS.length]
+    if (panel && rowsOf(s, { ...ctx.view, panel }, panel).length > 0) return focusPanel(ctx, panel)
+  }
 }
 
 /** Starts a program in `cwd`: detached, or with the terminal handed over until it exits. */
@@ -270,25 +300,42 @@ async function diffSelected(ctx: Ctx): Promise<void> {
   if (!row || !base) return
   const path = relative(s.root, absPath(ctx, row.at))
   const env = { REX_BLOCK: process.env["REX_BLOCK"], PAGER: process.env["PAGER"] }
-  const error = await launchOf(ctx)(diffLaunch(env, s.root, base, path), s.root)
-  if (error) toast(ctx, `diff: ${error.message}`, "error")
+  const l = diffLaunch(env, s.root, base, path)
+  if (!env.REX_BLOCK) {
+    const error = await launchOf(ctx)(l, s.root)
+    if (error) toast(ctx, `diff: ${error.message}`, "error")
+    return
+  }
+  // One diff pane: close the one the last d opened (it may be gone already), then open the next.
+  const run = ctx.runCommand ?? runProcess
+  const old = diffPanes.get(ctx.store)
+  if (old) await run(["rex", "block", "close", old]).catch(() => "")
+  try {
+    diffPanes.set(ctx.store, splitBlockId(await run(l.argv)))
+  } catch (e) {
+    diffPanes.delete(ctx.store)
+    toast(ctx, `diff: ${e instanceof Error ? e.message : String(e)}`, "error")
+  }
 }
+
+const diffPanes = new WeakMap<Store, string>()
 
 async function suppressSelected(ctx: Ctx): Promise<void> {
   const row = selectedRow(ctx.store.get(), ctx.view)
   if (!row) return
   const path = absPath(ctx, row.at)
+  let lead: string
   try {
     // A clone location row suppresses that copy, so the engine sees its own `at`.
     const r = suppressEdit({ ...row.finding, at: row.at }, path, readFileSync(path, "utf8"))
     if (!r.ok) return toast(ctx, `suppress: ${r.reason}`, "error")
     writeSuppression(r.edit)
     update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, r.edit] }))
-    toast(ctx, `suppressed ${row.at.path}:${r.edit.line}`)
+    lead = `suppressed ${row.at.path}:${r.edit.line} · u undo`
   } catch (e) {
     return toast(ctx, `suppress: ${e instanceof Error ? e.message : String(e)}`, "error")
   }
-  await runEngine(ctx)
+  await runEngine(ctx, lead)
 }
 
 async function undoSuppress(ctx: Ctx): Promise<void> {
@@ -300,8 +347,7 @@ async function undoSuppress(ctx: Ctx): Promise<void> {
     return toast(ctx, `undo: ${e instanceof Error ? e.message : String(e)}`, "error")
   }
   update(ctx, (v) => ({ ...v, suppressed: v.suppressed.slice(0, -1) }))
-  toast(ctx, `removed suppression at ${relative(ctx.store.get().root, edit.path)}:${edit.line}`)
-  await runEngine(ctx)
+  await runEngine(ctx, `removed suppression at ${relative(ctx.store.get().root, edit.path)}:${edit.line}`)
 }
 
 function copySelected(ctx: Ctx): void {
@@ -425,12 +471,65 @@ export function followFocus(ctx: Ctx): () => void {
   })
 }
 
+function openThemes(ctx: Ctx): void {
+  const t = ctx.themes
+  if (!t) return
+  const opened = t.current()
+  const index = Math.max(0, t.names().indexOf(opened))
+  update(ctx, (v) => ({ ...v, overlay: "themes", themePicker: { opened, index } }))
+}
+
+/** Moves the highlight and shows that theme at once (live preview). */
+function stepTheme(ctx: Ctx, delta: number): void {
+  const names = ctx.themes?.names() ?? []
+  if (names.length === 0) return
+  const index = (ctx.view.themePicker.index + delta + names.length) % names.length
+  update(ctx, (v) => ({ ...v, themePicker: { ...v.themePicker, index } }))
+  ctx.themes?.set(names[index] ?? ctx.view.themePicker.opened)
+}
+
+function keepTheme(ctx: Ctx): void {
+  const name = ctx.themes?.current()
+  update(ctx, (v) => ({ ...v, overlay: undefined }))
+  if (!name || !ctx.statePath) return
+  try {
+    updateState(ctx.statePath, (s) => ({ ...s, theme: name }))
+  } catch (e) {
+    toast(ctx, `could not save the theme: ${e instanceof Error ? e.message : String(e)}`, "error")
+  }
+}
+
+function cancelThemes(ctx: Ctx): void {
+  ctx.themes?.set(ctx.view.themePicker.opened)
+  update(ctx, (v) => ({ ...v, overlay: undefined }))
+}
+
+function scrollHelp(ctx: Ctx, delta: number): void {
+  const max = Math.max(0, ctx.app.helpMaxScroll?.() ?? helpEntries(ctx).length)
+  update(ctx, (v) => ({ ...v, helpScroll: Math.max(0, Math.min(v.helpScroll + delta, max)) }))
+}
+
+function quit(ctx: Ctx): void {
+  stopWatch(ctx)
+  if (ctx.statePath) {
+    try {
+      rememberView(ctx.store.get().root, ctx.statePath, ctx.view)
+    } catch {
+      // Quitting matters more than remembering the panel.
+    }
+  }
+  ctx.app.quit()
+}
+
 function closeMenu(ctx: Ctx): void {
   update(ctx, (v) => ({ ...v, overlay: undefined }))
 }
 
 function setFilter(ctx: Ctx, text: string, editing: boolean): void {
+  const changed = text !== ctx.view.filter.text
   update(ctx, (v) => ({ ...v, filter: { text, editing } }))
+  // A new query starts at its first match, not wherever the old cursor index lands.
+  if (changed) moveTo(ctx, 0)
   clampCursor(ctx)
 }
 
@@ -476,11 +575,12 @@ export const commands: readonly Command[] = [
     label: (c) => (comparing(c) ? "show code" : "compare copies"),
     group: "Finding",
     modes: N,
+    footer: 2.5,
     enabled: (c) => selectedClone(c) !== undefined,
     run: toggleCompare,
   },
-  { id: "compare.next", keys: ["."], label: "next pair of copies", group: "Finding", modes: N, enabled: (c) => comparing(c) && (selectedClone(c)?.instances.length ?? 0) > 2, run: (c) => stepPair(c, 1) },
-  { id: "compare.previous", keys: [","], label: "previous pair of copies", group: "Finding", modes: N, enabled: (c) => comparing(c) && (selectedClone(c)?.instances.length ?? 0) > 2, run: (c) => stepPair(c, -1) },
+  { id: "compare.next", keys: ["."], label: "next pair of copies", group: "Finding", modes: N, footer: 2.6, enabled: (c) => comparing(c) && (selectedClone(c)?.instances.length ?? 0) > 2, run: (c) => stepPair(c, 1) },
+  { id: "compare.previous", keys: [","], label: "previous pair of copies", group: "Finding", modes: N, footer: 2.7, enabled: (c) => comparing(c) && (selectedClone(c)?.instances.length ?? 0) > 2, run: (c) => stepPair(c, -1) },
   { id: "menu.open", keys: ["a"], label: "actions", group: "Finding", modes: N, footer: 3, enabled: hasSelection, run: (c) => update(c, (v) => ({ ...v, overlay: "menu" })) },
   { id: "finding.suppress", keys: ["s"], label: "suppress", group: "Finding", modes: N, enabled: hasSelection, run: suppressSelected },
   { id: "focus.back", keys: ["b"], label: "back to my place", group: "Move", modes: N, footer: 0, enabled: (c) => c.view.beforeFocus !== undefined, run: goBack },
@@ -515,7 +615,14 @@ export const commands: readonly Command[] = [
     group: "View",
     modes: N,
     enabled: inAudit,
-    run: (c) => (update(c, (v) => ({ ...v, introducedOnly: !v.introducedOnly })), clampCursor(c)),
+    run: (c) => {
+      // Stay on the same finding; it only moves when the new list hides it.
+      const id = selectedRow(c.store.get(), c.view)?.finding.id
+      update(c, (v) => ({ ...v, introducedOnly: !v.introducedOnly }))
+      const at = rowsOf(c.store.get(), c.view).findIndex((r) => r.finding.id === id && r.depth === 0)
+      if (at >= 0) moveTo(c, at)
+      else clampCursor(c)
+    },
   },
 
   // The action menu: its keys only, and any other key closes it (handleKey).
@@ -534,9 +641,26 @@ export const commands: readonly Command[] = [
 
   // App
   { id: "run.rerun", keys: ["r"], label: "refresh", group: "App", modes: N, footer: 5, enabled: notRunning, run: runEngine },
-  { id: "help.open", keys: ["?"], label: "help", group: "App", modes: N, footer: 6, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: "help" })) },
+  { id: "theme.pick", keys: ["T"], label: "theme", group: "View", modes: N, enabled: (c) => c.themes !== undefined, run: openThemes },
+  { id: "themes.down", keys: ["j", "down"], label: "next theme", group: "View", modes: ["themes"], enabled: always, run: (c) => stepTheme(c, 1) },
+  { id: "themes.up", keys: ["k", "up"], label: "previous theme", group: "View", modes: ["themes"], enabled: always, run: (c) => stepTheme(c, -1) },
+  { id: "themes.keep", keys: ["enter"], label: "keep", group: "View", modes: ["themes"], footer: 1, enabled: always, run: keepTheme },
+  { id: "themes.cancel", keys: ["escape"], label: "cancel", group: "View", modes: ["themes"], footer: 2, enabled: always, run: cancelThemes },
+  { id: "palette.open", keys: [":"], label: "commands", group: "App", modes: N, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: "palette", palette: { query: "", index: 0 } })) },
+  { id: "palette.run", keys: ["enter"], label: "run", group: "App", modes: ["palette"], footer: 1, enabled: (c) => paletteEntries(c).length > 0, run: runPalette },
+  { id: "palette.close", keys: ["escape"], label: "close", group: "App", modes: ["palette"], footer: 2, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
+  { id: "palette.down", keys: ["down", "ctrl+n"], label: "next", group: "App", modes: ["palette"], enabled: always, run: (c) => stepPalette(c, 1) },
+  { id: "palette.up", keys: ["up", "ctrl+p"], label: "previous", group: "App", modes: ["palette"], enabled: always, run: (c) => stepPalette(c, -1) },
+  { id: "palette.erase", keys: ["backspace"], label: "erase", group: "App", modes: ["palette"], enabled: always, run: (c) => setPaletteQuery(c, [...c.view.palette.query].slice(0, -1).join("")) },
+  { id: "help.open", keys: ["?"], label: "help", group: "App", modes: N, footer: 6, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: "help", helpScroll: 0 })) },
+  { id: "help.down", keys: ["j", "down"], label: "scroll down", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, 1) },
+  { id: "help.up", keys: ["k", "up"], label: "scroll up", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, -1) },
+  { id: "help.page-down", keys: ["ctrl+d", "pagedown"], label: "half page down", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, halfPage(c)) },
+  { id: "help.page-up", keys: ["ctrl+u", "pageup"], label: "half page up", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, -halfPage(c)) },
+  { id: "help.top", keys: ["g"], label: "top", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, -Infinity) },
+  { id: "help.bottom", keys: ["G"], label: "bottom", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, Infinity) },
   { id: "help.close", keys: ["?", "escape"], label: "close", group: "App", modes: ["help"], footer: 1, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
-  { id: "app.quit", keys: ["q", "ctrl+c"], label: "quit", group: "App", modes: ["normal", "help"], footer: 7, enabled: always, run: (c) => (stopWatch(c), c.app.quit()) },
+  { id: "app.quit", keys: ["q", "ctrl+c"], label: "quit", group: "App", modes: ["normal", "help"], footer: 7, enabled: always, run: quit },
 ]
 
 function tableOf(ctx: Ctx): readonly Command[] {
@@ -603,6 +727,10 @@ export function dispatchKey(key: Key, ctx: Ctx): { handled: boolean; done: Promi
       setFilter(ctx, ctx.view.filter.text + key.text, true)
       return { handled: true, done: Promise.resolve() }
     }
+    if (mode === "palette") {
+      if (isText(key)) setPaletteQuery(ctx, ctx.view.palette.query + key.text)
+      return { handled: true, done: Promise.resolve() }
+    }
     // Menu and help are modal: a key they do not bind closes the menu and does nothing else.
     if (mode === "menu") closeMenu(ctx)
     return { handled: mode !== "normal", done: Promise.resolve() }
@@ -631,6 +759,69 @@ export function helpEntries(ctx: Ctx): HelpEntry[] {
   return tableOf(ctx)
     .filter((c) => c.modes.includes("normal") && c.keys.length > 0 && c.enabled(behind))
     .map((c) => entry(c, behind))
+}
+
+/** 0 for no match; higher is better. Letters in order, more for runs and word starts. */
+export function fuzzyScore(query: string, text: string): number {
+  const q = query.toLowerCase()
+  const t = text.toLowerCase()
+  if (q === "") return 1
+  let score = 1
+  let at = -1
+  for (const ch of q) {
+    const i = t.indexOf(ch, at + 1)
+    if (i < 0) return 0
+    if (i === at + 1) score += 3
+    if (i === 0 || /[\s.\-:/]/.test(t[i - 1] ?? "")) score += 2
+    at = i
+  }
+  return score - at / 100
+}
+
+export interface PaletteEntry extends HelpEntry {
+  score: number
+}
+
+/** What : lists for its query: every command that would run behind it, best match first. */
+export function paletteEntries(ctx: Ctx): PaletteEntry[] {
+  const behind: Ctx = { ...ctx, view: { ...ctx.view, overlay: undefined, filter: { ...ctx.view.filter, editing: false } } }
+  const query = ctx.view.palette.query
+  return tableOf(ctx)
+    .filter((c) => c.modes.includes("normal") && c.id !== "palette.open" && c.enabled(behind))
+    .map((c) => {
+      const e = entry(c, behind)
+      return { ...e, score: Math.max(fuzzyScore(query, e.label), fuzzyScore(query, e.id) - 1) }
+    })
+    .filter((e) => e.score > 0)
+    .sort((a, b) => b.score - a.score)
+}
+
+function setPaletteQuery(ctx: Ctx, query: string): void {
+  update(ctx, (v) => ({ ...v, palette: { query, index: 0 } }))
+}
+
+function stepPalette(ctx: Ctx, delta: number): void {
+  const n = paletteEntries(ctx).length
+  if (n === 0) return
+  update(ctx, (v) => ({ ...v, palette: { ...v.palette, index: (v.palette.index + delta + n) % n } }))
+}
+
+async function runPalette(ctx: Ctx): Promise<void> {
+  const pick = paletteEntries(ctx)[ctx.view.palette.index]
+  update(ctx, (v) => ({ ...v, overlay: undefined }))
+  const cmd = pick && tableOf(ctx).find((c) => c.id === pick.id)
+  if (cmd?.enabled(ctx)) await cmd.run(ctx)
+}
+
+/** The keys that matter most, for the first-run hint line. */
+export const HINT_IDS = ["cursor.down", "finding.open", "panel.next", "filter.open", "help.open"] as const
+
+export function hintEntries(ctx: Ctx): HelpEntry[] {
+  const table = tableOf(ctx)
+  return HINT_IDS.flatMap((id) => {
+    const c = table.find((x) => x.id === id)
+    return c && c.keys.length > 0 ? [entry(c, ctx)] : []
+  })
 }
 
 /** The footer's chips for the current mode: enabled commands with a footer place. */

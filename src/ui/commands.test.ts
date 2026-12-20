@@ -13,11 +13,15 @@ import {
   followFocus,
   footerHints,
   helpEntries,
+  hintEntries,
   modeOf,
+  paletteEntries,
   type Command,
   type Ctx,
 } from "./commands.ts"
+import { loadState, statePath } from "../config/state.ts"
 import { diffLaunch } from "./flows/diff.ts"
+import { startView } from "./flows/remember.ts"
 import { editorLaunch } from "./flows/editor.ts"
 import { comparedCopies, initialView, rowsOf, selectedRow, type ViewState } from "./state.ts"
 
@@ -284,7 +288,7 @@ test("footer hints follow the selection and the mode", async () => {
   const chips = () => footerHints(h.ctx).map((e) => `${e.keys[0]} ${e.label}`)
   assert.deepEqual(chips(), ["↵ open", "a actions", "/ filter", "r refresh", "? help", "q quit"])
   await h.press("2")
-  assert.deepEqual(chips().slice(0, 3), ["↵ open", "␣ expand", "a actions"])
+  assert.deepEqual(chips().slice(0, 4), ["↵ open", "␣ expand", "c compare copies", "a actions"])
   await h.press("space")
   assert.equal(chips()[1], "␣ collapse")
   await h.press("/")
@@ -528,7 +532,7 @@ test("audit: the list starts with what the branch introduced; i shows inherited 
   assert.deepEqual(ids(), ["beta"])
   await h.press("i")
   assert.deepEqual(ids(), ["alpha", "beta", "gamma", "delta", "epsilon"])
-  assert.equal(selectedId(h), "alpha")
+  assert.equal(selectedId(h), "beta", "i keeps the cursor on the same finding")
   await h.press("G", "i")
   assert.equal(selectedId(h), "beta", "the cursor clamps onto what is left")
   await h.press("2")
@@ -559,14 +563,16 @@ test("d opens hunk in a Rex split beside Vallow, else git diff in the pager", as
   process.env["REX_BLOCK"] = "block:test"
   try {
     const h = await harness({ audit: branch, record: true })
-    await h.press("d")
-    assert.deepEqual(h.launches, [
-      {
-        argv: ["rex", "split", "-b", "block:test", "--split=right", "-c", h.root, "--", "hunk", "diff", "main", "--", "a.ts"],
-        takesTerminal: false,
-        cwd: h.root,
-      },
-    ])
+    const ran: string[][] = []
+    let pane = 0
+    h.ctx.runCommand = async (argv) => (ran.push(argv), argv[1] === "split" ? JSON.stringify({ block_ids: [`block:diff${++pane}`] }) : "")
+    await h.press("d", "i", "j", "d")
+    const split = (file: string) => [
+      "rex", "split", "-b", "block:test", "--split=right", "-c", h.root, "--label", "vallow-diff", "--json",
+      "--", "hunk", "diff", "main", "--", file,
+    ]
+    assert.deepEqual(ran, [split("a.ts"), ["rex", "block", "close", "block:diff1"], split("b.ts")])
+    assert.deepEqual(h.launches, [], "inside Rex nothing takes the terminal")
   } finally {
     if (saved === undefined) delete process.env["REX_BLOCK"]
     else process.env["REX_BLOCK"] = saved
@@ -642,6 +648,165 @@ test("c compares two copies of a clone; . and , step through the pairs", async (
   assert.equal(pair(), undefined)
   await h.press("1")
   assert.ok(!helpEntries(h.ctx).some((e) => e.id === "clone.compare"), "c is for clones only")
+})
+
+test("q saves the project's view; the next start comes back to it", async () => {
+  const h = await harness()
+  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  await h.press("2", "space", "q")
+  assert.equal(h.quits, 1)
+  const back = startView(h.root, h.ctx.statePath)
+  assert.equal(back.panel, "dupes")
+  assert.deepEqual(back.expanded, ["big"])
+})
+
+test("the first-run hint shows five keys from the table, with user bindings", async () => {
+  const { commands: table } = bindCommands(commands, { "finding.open": ["o"] })
+  const h = await harness({ table })
+  assert.deepEqual(
+    hintEntries(h.ctx).map((e) => `${e.keys[0]} ${e.label}`),
+    ["j down", "o open", "⇥ next panel", "/ filter", "? help"],
+  )
+})
+
+test(": opens a fuzzy palette; enter runs the best match; q is text there", async () => {
+  const h = await harness()
+  await h.press(":")
+  assert.equal(modeOf(h.ctx.view), "palette")
+  await h.type("qfil")
+  assert.equal(h.quits, 0)
+  assert.equal(paletteEntries(h.ctx).length, 0, "no command matches qfil")
+  await h.press("backspace", "backspace", "backspace", "backspace")
+  await h.type("fltr")
+  const top = paletteEntries(h.ctx)[0]
+  assert.deepEqual([top?.id, top?.keys], ["filter.open", ["/"]], "each match shows its key")
+  await h.press("enter")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(modeOf(h.ctx.view), "filter", "the command ran as if its key was pressed")
+})
+
+test(": down and up pick a match; escape closes without running", async () => {
+  const h = await harness()
+  await h.press(":")
+  await h.type("panel")
+  const ids = paletteEntries(h.ctx).map((e) => e.id)
+  assert.ok(ids.length >= 2)
+  await h.press("down")
+  assert.equal(h.ctx.view.palette.index, 1)
+  await h.press("up", "up")
+  assert.equal(h.ctx.view.palette.index, ids.length - 1, "wraps")
+  await h.press("escape")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(h.ctx.view.panel, "dead-code")
+})
+
+test(": lists only commands that would run, and runs one with no key", async () => {
+  const { commands: table } = bindCommands(commands, { "panel.health": [] })
+  const h = await harness({ table })
+  await h.press(":")
+  const ids = paletteEntries(h.ctx).map((e) => e.id)
+  assert.ok(!ids.includes("suppress.undo"), "nothing to undo")
+  assert.ok(!ids.includes("palette.open"))
+  await h.type("health")
+  assert.deepEqual(paletteEntries(h.ctx)[0]?.keys, [])
+  await h.press("enter")
+  assert.equal(h.ctx.view.panel, "health")
+})
+
+function fakeThemes(start: string) {
+  let current = start
+  const shown: string[] = []
+  return {
+    shown,
+    themes: {
+      names: () => ["terminal", "nightingale", "nord", "github-light"],
+      current: () => current,
+      set: (name: string) => {
+        current = name
+        shown.push(name)
+      },
+    },
+  }
+}
+
+test("T previews each theme as the cursor moves; enter keeps it and remembers it", async () => {
+  const h = await harness()
+  const f = fakeThemes("nightingale")
+  h.ctx.themes = f.themes
+  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  await h.press("T")
+  assert.deepEqual(h.ctx.view.themePicker, { opened: "nightingale", index: 1 }, "the current theme is highlighted")
+  await h.press("j", "j")
+  assert.deepEqual(f.shown, ["nord", "github-light"])
+  assert.equal(cursor(h), 0, "j moves the picker, not the list")
+  await h.press("enter")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(loadState(h.ctx.statePath).theme, "github-light")
+})
+
+test("T then escape puts back the theme it opened with", async () => {
+  const h = await harness()
+  const f = fakeThemes("nightingale")
+  h.ctx.themes = f.themes
+  await h.press("T", "k", "k", "escape")
+  assert.deepEqual(f.shown, ["terminal", "github-light", "nightingale"], "wraps, then restores")
+  assert.equal(f.themes.current(), "nightingale")
+})
+
+test("T is off until look's themes are wired", async () => {
+  const h = await harness()
+  assert.ok(!helpEntries(h.ctx).some((e) => e.id === "theme.pick"))
+})
+
+test("review B2: help scrolls with j k g G and stops at the end", async () => {
+  const h = await harness()
+  h.ctx.app.helpMaxScroll = () => 6
+  await h.press("?", "j", "j")
+  assert.equal(h.ctx.view.helpScroll, 2)
+  assert.equal(cursor(h), 0, "j scrolls help, not the list behind it")
+  await h.press("G")
+  assert.equal(h.ctx.view.helpScroll, 6)
+  await h.press("j", "k")
+  assert.equal(h.ctx.view.helpScroll, 5)
+  await h.press("g")
+  assert.equal(h.ctx.view.helpScroll, 0)
+  await h.press("G", "escape", "?")
+  assert.equal(h.ctx.view.helpScroll, 0, "help opens at the top")
+})
+
+test("review S5: compare keys sit in the footer while comparing three copies", async () => {
+  const h = await harness()
+  await h.press("2", "c")
+  const ids = footerHints(h.ctx).map((e) => e.id)
+  assert.deepEqual(ids.slice(0, 5), ["finding.open", "clone.fold", "clone.compare", "compare.next", "compare.previous"])
+})
+
+test("review P1: a suppress says how to undo it and is not called fixed", async () => {
+  const h = await harness()
+  let findings = fixture()
+  h.ctx.engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 1, findings }) }
+  findings = findings.slice(1)
+  await h.press("s")
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^suppressed a\.ts:2 · u undo · checked in \d+ms$/)
+})
+
+test("review P5: a new filter query starts at its first match", async () => {
+  const h = await harness()
+  await h.press("G", "/")
+  await h.type("ta")
+  assert.equal(selectedId(h), "beta")
+})
+
+test("review P7: fixing a panel's last finding moves to the next panel with findings", async () => {
+  const h = await harness()
+  let findings = fixture()
+  h.ctx.engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 1, findings }) }
+  await h.press("l")
+  assert.equal(selectedId(h), "lonely")
+  findings = findings.filter((f) => f.type !== "dead-code")
+  await h.press("r")
+  assert.equal(h.ctx.view.panel, "dupes")
+  assert.equal(selectedId(h), "big")
 })
 
 test("user keybindings replace a command's keys and take them from defaults", async () => {
