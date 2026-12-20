@@ -11,7 +11,9 @@ import { drawPreview } from "./code.ts"
 import { drawCompare } from "./compare.ts"
 import { fit } from "./list.ts"
 import { cloneNames, human, show } from "./model.ts"
+import { loopOf, threadNotes } from "./loop_stub.ts"
 import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
+import { drawThread } from "./thread.ts"
 
 const KEY_W = 12
 
@@ -211,35 +213,26 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
     })
   }
 
-  // the note thread, newest last; when it does not fit, the oldest go first
-  const notes = c.session.notes.filter(
-    (n) => n.findingId === row.finding.id && (n.author === "user" || c.view.agentNotesShown),
-  )
-  if (c.thread !== false && notes.length > 0 && y + 7 < end) {
+  // the comment threads; in thread mode they take the room the preview had
+  const notes = threadNotes(c.session, c.view, row.finding.id)
+  const mode = loopOf(c.view).thread
+  const selected = mode?.findingId === row.finding.id ? mode.index : undefined
+  if ((c.thread !== false || selected !== undefined) && notes.length > 0 && y + 7 < end) {
     y++
-    const blocks = notes.map((n) => ({ n, body: wrap(n.body, Math.max(8, box.columns - 2)) }))
-    const budget = end - y - 5
-    const shown: typeof blocks = []
-    let used = 1
-    for (const b of [...blocks].reverse()) {
-      const h = 1 + b.body.length
-      if (used + h > budget && shown.length > 0) break
-      shown.unshift({ ...b, body: b.body.slice(0, Math.max(1, budget - used - 1)) })
-      used += h
-    }
-    const hidden = notes.length - shown.length
-    text(frame, box.x, y++, `Notes ${notes.length}${hidden > 0 ? ` · ${hidden} earlier` : ""}`, ink(frame, { fg: "dim", bold: true }), box)
-    for (const { n, body } of shown) {
-      const agent = n.author === "agent"
-      const role = agent ? "accent" : "warn"
-      const x = text(frame, box.x, y, agent ? "◆ agent" : "✎ you", ink(frame, { fg: role, bold: true }), box)
-      text(frame, x, y++, `  ${ago(n.createdAt, c.now)}`, ink(frame, { fg: "dim" }), box)
-      for (const line of body) {
-        if (y >= end - 4) break
-        text(frame, box.x, y, "│ ", ink(frame, { fg: role }), box)
-        text(frame, box.x + 2, y++, line, ink(frame, { fg: "text" }), box)
-      }
-    }
+    const head = y++
+    const stop = selected !== undefined ? end : end - 4
+    const r = drawThread(frame, box, y, stop, { notes, now: c.now, ...(selected !== undefined ? { selected } : {}) })
+    const label = `Comments ${notes.length}${r.hidden > 0 ? ` · ${r.hidden} earlier` : ""}`
+    text(frame, box.x, head, label, ink(frame, { fg: "dim", bold: true }), box)
+    y = r.y
+    if (selected !== undefined) return
+  } else if (c.thread !== false && notes.length > 0 && y + 3 < end) {
+    // no room for the thread beside the code: say it is there, and how to read it
+    y++
+    const mine = notes.some((n) => n.author === "user")
+    const label = `${mine ? "✎" : "◆"} ${notes.length} comment${notes.length === 1 ? "" : "s"}`
+    const x = text(frame, box.x, y, label, ink(frame, { fg: mine ? "warn" : "accent", bold: true }), box)
+    text(frame, x, y++, " · t reads the thread", ink(frame, { fg: "dim" }), box)
   }
 
   // a clone location says what it sits inside: Go v1's ancestry rows, as one breadcrumb

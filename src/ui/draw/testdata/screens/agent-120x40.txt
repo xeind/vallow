@@ -8,7 +8,7 @@
 │                                                          ││              PullQuoteCard.tsx:51–94                     │
 │                                                          ││  Loc 2       src/components/hero/HeroSection.tsx:46–92   │
 │                                                          ││                                                          │
-│                                                          ││ Notes 1                                                  │
+│                                                          ││ Comments 1                                               │
 │                                                          ││ ◆ agent  5m ago                                          │
 │                                                          ││ │ Both cards build the same quote block; extract a       │
 ╰──────────────────────────────────────────────────────────╯│ │ <Quote> component.                                     │

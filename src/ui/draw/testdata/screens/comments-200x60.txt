@@ -1,0 +1,60 @@
+ ◆ vallow  src/ui/draw/testdata/project                                                                                                                             ✓ 8 findings · 41 ms   fallow 3.3.0
+╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ src/components/blog/PullQuoteCard.tsx:51 ───────────────────────────────────╮╭─ Comments  4 ────────────────────────╮
+│  test only dependencies 1                                                    ││  PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46                                   ││  @astrojs/mdx                        │
+│ 1   @astrojs/mdx                                            ✎1  package.json ││                                                                              ││  ✎ you  2m ago                       │
+│                                                                              ││  Lines       47                                                              ││  │ Is this really unused? The docs   │
+│                                                                              ││  Tokens      108                                                             ││  │ build imports it.                 │
+│                                                                              ││  Loc 1       src/components/blog/PullQuoteCard.tsx:51–94                     ││                                      │
+│                                                                              ││  Loc 2       src/components/hero/HeroSection.tsx:46–92                       ││ ▌PullQuoteCard.tsx:51 ↔ HeroSection… │
+│                                                                              ││                                                                              ││  ✎ you  30m ago                      │
+│                                                                              ││ cannot read src/components/blog/PullQuoteCard.tsx                            ││  │ Why do these two differ at all?   │
+│                                                                              ││                                                                              ││  │ Pick one.                         │
+│                                                                              ││                                                                              ││    ↳ ◆ agent  10m ago                │
+│                                                                              ││                                                                              ││    │ HeroSection's copy adds an      │
+│                                                                              ││                                                                              ││    │ aria-label; I will keep that    │
+│                                                                              ││                                                                              ││    │ one.                            │
+│                                                                              ││                                                                              ││  ✓ ✎ you  1h ago · resolved          │
+│                                                                              ││                                                                              ││  │ Rename the prop too.              │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯│                                                                              ││                                      │
+╭─ 2 Dupes  2 ─────────────────────────────────────────────────────────────────╮│                                                                              ││                                      │
+│  Clones 2                                                                    ││                                                                              ││                                      │
+│▌1   ▸ PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46         ✎1 ◆1  ×2 · 47 lines ││                                                                              ││                                      │
+│ 2   ▸ Footer.astro:99 ↔ design.astro:131                       ×2 · 24 lines ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+╰───────────────────────────────────────────────────────────────────── 1 of 2 ─╯│                                                                              ││                                      │
+╭─ 3 Health  5 ────────────────────────────────────────────────────────────────╮│                                                                              ││                                      │
+│  Complex Functions 2  Hotspots 2  Refactor Targets 1                         ││                                                                              ││                                      │
+│ 1 ● updateEntry                                          public/edge-glow.js ││                                                                              ││                                      │
+│ 2 ● ProjectGrid                                   …/sections/ProjectGrid.tsx ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││                                                                              ││                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────── PullQuoteCard.tsx ─╯╰──────────────────────────────────────╯
+ ✎ 2 open   ↵  open   ␣  expand   c  compare copies   a  actions   /  filter   r  refresh   ?  help   q  quit                           agent replied on PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46 · ]n

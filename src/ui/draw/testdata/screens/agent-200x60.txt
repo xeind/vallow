@@ -1,5 +1,5 @@
  ◆ vallow  src/ui/draw/testdata/project                                                                                                                             ✓ 8 findings · 41 ms   fallow 3.3.0
-╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ src/components/blog/PullQuoteCard.tsx:51 ───────────────────────────────────╮╭─ Notes  1 ───────────────────────────╮
+╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ src/components/blog/PullQuoteCard.tsx:51 ───────────────────────────────────╮╭─ Comments  1 ────────────────────────╮
 │  test only dependencies 1                                                    ││  PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46                                   ││ ▌PullQuoteCard.tsx:51 ↔ HeroSection… │
 │ 1   @astrojs/mdx                                                package.json ││                                                                              ││  ◆ agent  5m ago                     │
 │                                                                              ││  Lines       47                                                              ││  │ Both cards build the same quote   │

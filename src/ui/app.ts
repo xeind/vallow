@@ -2,7 +2,7 @@
 // command table, and redraws when the store changes or something moves.
 import { type AppOptions, type Frame, type Key, runApp } from "tui"
 import { rerun, type Store } from "../core/store.ts"
-import type { Engine, Panel } from "../core/types.ts"
+import type { Engine, Note, Panel } from "../core/types.ts"
 import { loadConfig } from "../config/config.ts"
 import { loadState, statePath } from "../config/state.ts"
 import {
@@ -26,6 +26,7 @@ import type { DetailContext } from "./draw/detail.ts"
 import { firstScreen, hasPackageJson } from "./flows/first_minute.ts"
 import { startView } from "./flows/remember.ts"
 import { hitAt } from "./draw/hit.ts"
+import { cloneNames, show } from "./draw/model.ts"
 import { listRows, TOAST_MS, view } from "./draw/view.ts"
 import { vallowAgent } from "../session/agent.ts"
 import { createMotion, type MotionMode, motionMode } from "./motion/motion.ts"
@@ -49,8 +50,6 @@ export interface AppDeps {
   start?: ViewState
   /** state.json: quit saves the view there and T the theme. Nothing is saved when absent. */
   statePath?: string
-  /** The theme config.json sets: it wins over a T pick at the next start, and the picker says so. */
-  themePinned?: string
   /** look's themes for the T picker; T is off without them. */
   themes?: Ctx["themes"]
   /** "off" shows every animation's end state at once (VALLOW_MOTION=off, `motion` in config). */
@@ -80,6 +79,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
   let handOff: AppControl["handOff"] = async (fn) => fn()
   let frame: Frame | undefined
   let lastFocus = deps.store.get().focus
+  let seenNotes = new Set(deps.store.get().notes.map((n) => n.id))
   const now = deps.now ?? Date.now
   const redraw = () => screen.redraw()
   // one clock for every animation: it asks for frames only while something moves
@@ -138,7 +138,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
         ...(current.overlay === "palette" ? { palette: paletteEntries(ctx) } : {}),
         ...(current.overlay === "menu" ? { menu: footerHints(ctx) } : {}),
         ...(current.overlay === "themes" && ctx.themes
-          ? { themes: ctx.themes.names().map((name) => ({ name, ...kindOf(name) })), ...(deps.themePinned ? { themePinned: deps.themePinned } : {}) }
+          ? { themes: ctx.themes.names().map((name) => ({ name, ...kindOf(name) })), ...(ctx.themes.pinned ? { themePinned: ctx.themes.pinned } : {}) }
           : {}),
         ...(fs ? { first: fs } : {}),
         scrolling: scrolling(),
@@ -272,6 +272,17 @@ export function vallowApp(deps: AppDeps): VallowApp {
     toast(ctx, "agent moved focus · b back")
   }
 
+  // an agent answering the user's comments: say where, and how to get there
+  function announceReplies(added: readonly Note[]): void {
+    const replies = added.filter((n) => n.author === "agent" && n.replyTo !== undefined)
+    if (replies.length === 0 || !current.agentNotesShown) return
+    const s = deps.store.get()
+    const ids = [...new Set(replies.map((n) => n.findingId))]
+    const f = s.result?.findings.find((x) => x.id === ids[0])
+    const where = ids.length > 1 ? `${ids.length} findings` : f ? show({ finding: f, at: f.at, depth: 0 }, cloneNames(s)).title : "a finding"
+    toast(ctx, `agent replied on ${where} · ]n`)
+  }
+
   return {
     options,
     ctx,
@@ -284,6 +295,10 @@ export function vallowApp(deps: AppDeps): VallowApp {
         if (s.focus !== lastFocus) {
           lastFocus = s.focus
           if (s.focus) announce(s.focus)
+        }
+        if (s.notes.some((n) => !seenNotes.has(n.id))) {
+          announceReplies(s.notes.filter((n) => !seenNotes.has(n.id)))
+          seenNotes = new Set(s.notes.map((n) => n.id))
         }
         redraw()
       })
@@ -308,12 +323,13 @@ function kindOf(name: string): { kind?: string } {
  * out of order, so only the last one asked for is applied. `current` is
  * that last name even while it loads, so enter keeps what the user picked.
  */
-export function themeControl(redraw: () => void): NonNullable<Ctx["themes"]> {
+export function themeControl(redraw: () => void, pinned?: string): NonNullable<Ctx["themes"]> {
   const rank = (n: string) => (n === "terminal" ? 0 : themeKind(n) === "light" ? 2 : 1)
   const ordered = [...themeNames].sort((a, b) => rank(a) - rank(b))
   let asked = 0
   let wanted: string | undefined
   return {
+    ...(pinned ? { pinned } : {}),
     names: () => ordered.filter((n) => n !== "terminal" || terminalColors() !== undefined),
     current: () => wanted ?? currentTheme().name,
     set(name) {
@@ -331,7 +347,7 @@ export function themeControl(redraw: () => void): NonNullable<Ctx["themes"]> {
 }
 
 /** Runs the TUI until the user quits, and the first run of the engine. Returns the exit code. */
-export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "statePath" | "themes" | "themePinned" | "paletteWatcher" | "motion">): Promise<number> {
+export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "statePath" | "themes" | "paletteWatcher" | "motion">): Promise<number> {
   const { config, issues } = loadConfig(undefined, { themes: themeNames })
   const bound = bindCommands(commands, config.keybindings)
   const path = statePath()
@@ -347,8 +363,7 @@ export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "stat
     commands: bound.commands,
     start: startView(deps.store.get().root, path),
     statePath: path,
-    themes: themeControl(() => redraw()),
-    ...(config.theme ? { themePinned: config.theme } : {}),
+    themes: themeControl(() => redraw(), config.theme),
     paletteWatcher,
     motion: motionMode(process.env, config.motion),
   })

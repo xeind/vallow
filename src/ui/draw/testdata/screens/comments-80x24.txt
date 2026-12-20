@@ -1,0 +1,24 @@
+ ◆ vallow  src/ui/draw/testdata/project     ✓ 8 findings · 41 ms   fallow 3.3.0
+╭─ 1 Dead Code 1 · 2 Dupes 2 · 3 Health 5 ─────────────────────────────────────╮
+│  test only dependencies 1                                                    │
+│▌1   @astrojs/mdx                                            ✎1  package.json │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰───────────────────────────────────────────────────────────────────── 1 of 1 ─╯
+╭─ package.json:58 ────────────────────────────────────────────────────────────╮
+│  @astrojs/mdx                                                                │
+│                                                                              │
+│  Rule        test only dependencies                                          │
+│  File        package.json                                                    │
+│  Line        58                                                              │
+│  Fixes       move-to-dev, add-to-config                                      │
+│                                                                              │
+│ ✎ 1 comment · t reads the thread                                             │
+│                                                                              │
+│▌  58     "@astrojs/mdx": "^4.0.0",                                           │
+│   59     "react": "^19.0.0"                                                  │
+╰─────────────────────────────────────────────────────────────── package.json ─╯
+ ✎ 2 open   ↵  open   ?  help          agent replied on PullQuoteCard.tsx:51 ↔…
