@@ -2,7 +2,9 @@
 // filter, overlays and toasts. Commands change it through setView; views
 // read it with the Session and never change either. Rows and groups are
 // derived here so that drawing and key handling agree on what is selected.
-import type { Finding, Location, Panel, Session } from "../core/types.ts"
+import { threadRoot } from "../core/session.ts"
+import type { Finding, Location, Note, Panel, Session } from "../core/types.ts"
+import type { FileEdit, IgnoreScope } from "../engines/types.ts"
 
 export const PANELS: readonly Panel[] = ["dead-code", "dupes", "health"]
 
@@ -15,8 +17,42 @@ export interface PanelView {
   offset: number
 }
 
-/** help: the key overlay. menu: the action menu for the selected finding. */
-export type Overlay = "help" | "menu" | "palette" | "themes"
+/**
+ * help: the key overlay. menu: the action menu for the selected finding.
+ * composer: writing a comment. agents: where to send the open comments.
+ * ignore: which fallow config entry silences the finding, with its diff.
+ */
+export type Overlay = "help" | "menu" | "palette" | "themes" | "composer" | "agents" | "ignore"
+
+/** One way to ignore a finding in the fallow config; ui draws `edit` as a diff. */
+export interface IgnoreOption {
+  scope: IgnoreScope
+  summary: string
+  /** `path` relative to the root; `before` is "" when the file is new. */
+  edit: FileEdit
+}
+
+/** A comment being written: a new thread on the finding, or a reply to a note. */
+export interface Composer {
+  findingId: string
+  replyTo?: string
+  /** Lines joined by "\n". */
+  text: string
+}
+
+/** An agent pane in this Rex session, found by agent-api from its foreground process. */
+export interface AgentPane {
+  block: string
+  agent: string
+  label: string
+}
+
+/** One row of the A picker: `label` and the dim `detail` are what ui draws. */
+export type AgentEntry = { label: string; detail: string } & (
+  | ({ kind: "pane" } & AgentPane)
+  | { kind: "new-pi" }
+  | { kind: "copy" }
+)
 
 export interface Toast {
   id: number
@@ -25,6 +61,9 @@ export interface Toast {
   /** Date.now() when it was raised. */
   at: number
 }
+
+/** What u undoes: a suppression comment, or an ignore entry in the fallow config. */
+export type Suppression = ({ kind: "comment" } & SuppressEdit) | { kind: "config"; findingId: string; summary: string; edit: FileEdit }
 
 /** A suppression comment Vallow inserted, kept so u can take it out again. */
 export interface SuppressEdit {
@@ -56,8 +95,8 @@ export interface ViewState {
   palette: { query: string; index: number }
   /** Newest last. */
   toasts: readonly Toast[]
-  /** Suppressions this session inserted, newest last. */
-  suppressed: readonly SuppressEdit[]
+  /** Suppressions and config ignores this session wrote, newest last. */
+  suppressed: readonly Suppression[]
   /** Re-run when a file under the root changes. */
   watching: boolean
   /** Draw notes an agent wrote; the user's own notes always show. */
@@ -72,6 +111,15 @@ export interface ViewState {
   beforeFocus?: Place
   /** First key of a two-key sequence ("]" of "] n"), waiting for the second. */
   keyPrefix?: string
+  composer?: Composer
+  /** Unsaved comments, by the note they reply to, else by finding id; esc keeps one here. */
+  drafts: Readonly<Record<string, string>>
+  /** Thread mode: keys act on the notes of this finding; index into threadNotes(). */
+  thread?: { findingId: string; index: number }
+  /** The A picker; loading until agent-api has listed the panes. */
+  agentPicker: { index: number; entries: readonly AgentEntry[]; loading: boolean }
+  /** The ignore overlay: the scopes that fit the finding; loading while the config is read. */
+  ignorePicker: { findingId: string; options: readonly IgnoreOption[]; index: number; loading: boolean }
 }
 
 /** The part of ViewState that says where the user is looking. */
@@ -94,7 +142,31 @@ export function initialView(): ViewState {
     palette: { query: "", index: 0 },
     helpScroll: 0,
     themePicker: { opened: "", index: 0 },
+    drafts: {},
+    agentPicker: { index: 0, entries: [], loading: false },
+    ignorePicker: { findingId: "", options: [], index: 0, loading: false },
   }
+}
+
+/**
+ * The notes thread mode steps through, for one finding: each thread's root,
+ * then its replies, threads and replies oldest first. Agent notes are left
+ * out while agentNotesShown is false.
+ */
+export function threadNotes(s: Session, v: ViewState, findingId: string): Note[] {
+  const shown = s.notes.filter((n) => n.findingId === findingId && (n.author === "user" || v.agentNotesShown))
+  const rootOf = (n: Note) => threadRoot(s.notes, n.id) ?? n
+  const roots = [...new Set(shown.map(rootOf))].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return roots.flatMap((r) =>
+    shown.filter((n) => rootOf(n) === r).sort((a, b) => (a === r ? -1 : b === r ? 1 : a.createdAt.localeCompare(b.createdAt))),
+  )
+}
+
+/** The note highlighted in thread mode. */
+export function selectedNote(s: Session, v: ViewState): Note | undefined {
+  if (!v.thread) return undefined
+  const notes = threadNotes(s, v, v.thread.findingId)
+  return notes[Math.max(0, Math.min(v.thread.index, notes.length - 1))]
 }
 
 export interface Group {

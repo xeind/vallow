@@ -10,7 +10,7 @@ import type { Engine, FlagFinding, RunResult } from "../../core/types.ts"
 import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
 import { type AppDeps, themeControl, vallowApp } from "../app.ts"
-import { initialView, type ViewState } from "../state.ts"
+import { initialView, type AgentEntry, type ViewState } from "../state.ts"
 import { currentTheme, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
 import { ancestryIdle } from "./ancestry.ts"
 import { alignedRows, wordChanges } from "./compare.ts"
@@ -575,9 +575,13 @@ test("the composer opens over the bottom of the Detail pane, with the draft and 
 })
 
 test("A lists agent panes with the open count in the title", async () => {
-  const entries = [{ label: "agy · block 3", detail: "agy" }, { label: "new pi beside vallow", detail: "new" }, { label: "copy prompt", detail: "copy" }]
-  const start = { ...initialView(), overlay: "agents", agentPicker: { index: 0, entries } }
-  const { store, t, press } = setup(120, 40, report(), ROOT, { start: start as ViewState })
+  const entries: AgentEntry[] = [
+    { kind: "pane", block: "block:3", agent: "agy", label: "agy · block 3", detail: "agy" },
+    { kind: "new-pi", label: "new pi beside vallow", detail: "new" },
+    { kind: "copy", label: "copy prompt", detail: "copy" },
+  ]
+  const start: ViewState = { ...initialView(), overlay: "agents", agentPicker: { index: 0, entries, loading: false } }
+  const { store, t, press } = setup(120, 40, report(), ROOT, { start })
   withThreads(store, store.get().result?.findings[0]?.id ?? "")
   await press()
   matchesScreen("agents-120x40", t.screen())

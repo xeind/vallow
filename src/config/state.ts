@@ -19,6 +19,8 @@ export interface UiState {
   theme?: string
   /** By project root. */
   projects: Record<string, ProjectState>
+  /** The agent pane A last sent comments to, by project root. */
+  agentPanes?: Record<string, string>
 }
 
 /** $VALLOW_STATE is a directory (tests point it at a fresh one). */
@@ -63,6 +65,11 @@ export function loadState(path: string): UiState {
       const p = project(value)
       if (p) state.projects[root] = p
     }
+  }
+  const panes = raw["agentPanes"]
+  if (isRecord(panes)) {
+    const kept = Object.entries(panes).filter((e): e is [string, string] => typeof e[1] === "string")
+    if (kept.length) state.agentPanes = Object.fromEntries(kept)
   }
   return state
 }

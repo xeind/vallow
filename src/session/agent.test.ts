@@ -113,9 +113,9 @@ test("the policy follows user keybindings", () => {
     agentPolicy(table)({ ref: "", component: "", label: "", action: "press", args: [k] })
   assert.equal(press(commands, "c"), true, "c compares clones by default")
   // the user moves suppress onto c, which clone.compare held: c now writes files
-  const { commands: bound } = bindCommands(commands, { "finding.suppress": ["c"], "cursor.down": ["x"] })
+  const { commands: bound } = bindCommands(commands, { "finding.suppress": ["c"], "cursor.down": ["z"] })
   assert.equal(press(bound, "c"), false)
-  assert.equal(press(bound, "x"), true)
+  assert.equal(press(bound, "z"), true)
 })
 
 test("a command marked safe opens its keys to agents, and a refused one says why", () => {

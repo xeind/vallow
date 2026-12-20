@@ -6,18 +6,18 @@
 │     │  ⇧⇥        previous panel         a         actions              │     │
 │     │  1         Dead Code              s         suppress             │     │
 │     │  2         Dupes                  y         copy path:line       │     │
-│     │  3         Health                                                │     │
-╰─────│  l → J     next group             VIEW                           │f 1 ─╯
-╭─ pac│  h ← K     previous group         n         hide agent notes     │─────╮
-│  @as│                                   /         filter               │     │
-│     │  MOVE                             w         watch                │     │
-│  Rul│  j ↓       down                                                  │     │
-│  Fil│  k ↑       up                     APP                            │     │
-│  Lin│  ctrl+d    half page down         r         refresh              │     │
-│  Fix│  ctrl+u    half page up           :         commands             │     │
-│     │  g         first                  ?         help                 │     │
-│   57│  G         last                   q ctrl+c  quit                 │     │
-│▌  58│  ]         scroll preview down                                   │     │
+│     │  3         Health                 m         comment              │     │
+╰─────│  l → J     next group                                            │f 1 ─╯
+╭─ pac│  h ← K     previous group         VIEW                           │─────╮
+│  @as│                                   n         hide agent notes     │     │
+│     │  MOVE                             /         filter               │     │
+│  Rul│  j ↓       down                   w         watch                │     │
+│  Fil│  k ↑       up                                                    │     │
+│  Lin│  ctrl+d    half page down         APP                            │     │
+│  Fix│  ctrl+u    half page up           r         refresh              │     │
+│     │  g         first                  :         commands             │     │
+│   57│  G         last                   ?         help                 │     │
+│▌  58│  ]         scroll preview down    q ctrl+c  quit                 │     │
 │   59│  [         scroll preview up                                     │     │
 │   60│                                                                  │     │
 ╰─────╰────────────────────────────────────────────────────── esc close ─╯son ─╯

@@ -57,4 +57,4 @@
 │                                                                              ││ the old name as an alias.▏                                                   ││                                      │
 │                                                                              ││                                                                              ││                                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────── ctrl+s save · esc keep draft ─╯╰──────────────────────────────────────╯
- ✎ 2 open   ↵  open   ␣  expand   c  compare copies   a  actions   /  filter   r  refresh   ?  help   q  quit                           agent replied on PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46 · ]n
+  composer  ✎ 2 open   ctrl+s  save   ↵  new line   esc  close, keep draft                                                              agent replied on PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46 · ]n

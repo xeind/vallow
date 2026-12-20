@@ -5,17 +5,19 @@ import { spawn, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { Key } from "tui"
-import { fixedIds } from "../core/session.ts"
+import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
 import { rerun } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
-import { isDegraded, panelOf, type Engine, type Location, type Panel } from "../core/types.ts"
+import { isDegraded, panelOf, type Engine, type Location, type Panel, type Session } from "../core/types.ts"
 import { runCommand as runProcess, splitBlockId, type Launch, type Runner } from "../session/delegate.ts"
 import { diffLaunch } from "./flows/diff.ts"
-import { updateState } from "../config/state.ts"
+import { loadState, updateState } from "../config/state.ts"
 import { rememberView } from "./flows/remember.ts"
 import { editorLaunch, type EditorLaunch } from "./flows/editor.ts"
 import { suppressEdit } from "../engines/suppress.ts"
-import { removeSuppression, writeSuppression } from "./flows/suppress.ts"
+import { removeSuppression, revertConfigEdit, writeConfigEdit, writeSuppression } from "./flows/suppress.ts"
+import { ignoreEdit, readConfig } from "../engines/ignore.ts"
+import type { IgnoreScope } from "../engines/types.ts"
 import { watchTree } from "./flows/watch.ts"
 import { isText, keyLabel, matchesKey, steps } from "./keys.ts"
 import {
@@ -25,7 +27,12 @@ import {
   pairsOf,
   rowsOf,
   selectedIndex,
+  selectedNote,
   selectedRow,
+  threadNotes,
+  type AgentEntry,
+  type AgentPane,
+  type IgnoreOption,
   type Place,
   type Toast,
   type ViewState,
@@ -73,12 +80,21 @@ export interface Ctx {
   statePath?: string
   /** Runs a command and returns its stdout (rex block close, rex split --json); agent-api's runCommand when absent. */
   runCommand?: Runner
+  /**
+   * agent-api's link to agents already running in this Rex session: A lists
+   * them and sends the open comments to one. A is off without it.
+   */
+  agents?: {
+    list(): Promise<AgentPane[]>
+    send(block: string, prompt: string): Promise<void>
+    prompt(session: Session): string
+  }
   /** Runs an editor, diff or pager; `launch` when absent. Tests record the command instead. */
   launch?: (l: EditorLaunch, cwd: string) => Promise<Error | undefined>
 }
 
 /** Where keys go: an open filter, overlay or menu takes them before the panels. */
-export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes"
+export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes" | "composer" | "agents" | "thread" | "ignore"
 
 export type CommandGroup = "Panels" | "Move" | "Finding" | "View" | "App"
 
@@ -103,6 +119,10 @@ export function modeOf(v: ViewState): Mode {
   if (v.overlay === "menu") return "menu"
   if (v.overlay === "palette") return "palette"
   if (v.overlay === "themes") return "themes"
+  if (v.overlay === "composer") return "composer"
+  if (v.overlay === "agents") return "agents"
+  if (v.overlay === "ignore") return "ignore"
+  if (v.thread) return "thread"
   return "normal"
 }
 
@@ -301,6 +321,159 @@ async function delegateFindings(ctx: Ctx, ids: string[]): Promise<void> {
   toast(ctx, `not in Rex: copied the prompt for ${what}`)
 }
 
+// The comment loop (wave3-comments.md): m writes, t enters a thread, A sends.
+
+function openComposer(ctx: Ctx, findingId: string, replyTo?: string): void {
+  const text = ctx.view.drafts[replyTo ?? findingId] ?? ""
+  update(ctx, (v) => ({ ...v, overlay: "composer", composer: { findingId, ...(replyTo ? { replyTo } : {}), text } }))
+}
+
+function commentTarget(ctx: Ctx): string | undefined {
+  return ctx.view.thread?.findingId ?? selectedRow(ctx.store.get(), ctx.view)?.finding.id
+}
+
+function typeComment(ctx: Ctx, text: string): void {
+  update(ctx, (v) => (v.composer ? { ...v, composer: { ...v.composer, text } } : v))
+}
+
+function withoutDraft(v: ViewState, key: string): ViewState["drafts"] {
+  const { [key]: _, ...rest } = v.drafts
+  return rest
+}
+
+function saveComment(ctx: Ctx): void {
+  const c = ctx.view.composer
+  if (!c) return
+  const key = c.replyTo ?? c.findingId
+  const body = c.text.trim()
+  update(ctx, (v) => ({ ...v, overlay: undefined, composer: undefined, drafts: withoutDraft(v, key) }))
+  if (!body) return
+  const s = ctx.store.get()
+  let n = 0
+  for (const note of s.notes) {
+    const m = /^user-(\d+)$/.exec(note.id)
+    if (m) n = Math.max(n, Number(m[1]))
+  }
+  const note = {
+    id: `user-${n + 1}`,
+    author: "user" as const,
+    findingId: c.findingId,
+    body,
+    createdAt: new Date().toISOString(),
+    ...(c.replyTo ? { replyTo: c.replyTo } : {}),
+  }
+  ctx.store.dispatch({ type: "note-added", note })
+  if (ctx.view.thread) {
+    const at = threadNotes(ctx.store.get(), ctx.view, ctx.view.thread.findingId).findIndex((x) => x.id === note.id)
+    update(ctx, (v) => (v.thread ? { ...v, thread: { ...v.thread, index: Math.max(0, at) } } : v))
+  }
+  toast(ctx, ctx.agents ? `${c.replyTo ? "reply" : "comment"} saved · A sends it to your agent` : `${c.replyTo ? "reply" : "comment"} saved`)
+}
+
+/** esc: close the composer and keep what was typed for next time. */
+function keepDraft(ctx: Ctx): void {
+  const c = ctx.view.composer
+  if (!c) return
+  const key = c.replyTo ?? c.findingId
+  update(ctx, (v) => ({
+    ...v,
+    overlay: undefined,
+    composer: undefined,
+    drafts: c.text.trim() ? { ...v.drafts, [key]: c.text } : withoutDraft(v, key),
+  }))
+}
+
+const threadLength = (ctx: Ctx) => (ctx.view.thread ? threadNotes(ctx.store.get(), ctx.view, ctx.view.thread.findingId).length : 0)
+
+function openThread(ctx: Ctx): void {
+  const id = selectedRow(ctx.store.get(), ctx.view)?.finding.id
+  if (id) update(ctx, (v) => ({ ...v, thread: { findingId: id, index: 0 } }))
+}
+
+function stepNote(ctx: Ctx, delta: number): void {
+  const n = threadLength(ctx)
+  update(ctx, (v) => (v.thread ? { ...v, thread: { ...v.thread, index: Math.max(0, Math.min(v.thread.index + delta, n - 1)) } } : v))
+}
+
+function deleteNote(ctx: Ctx): void {
+  const note = selectedNote(ctx.store.get(), ctx.view)
+  if (!note || note.author !== "user") return
+  ctx.store.dispatch({ type: "note-removed", noteId: note.id })
+  const n = threadLength(ctx)
+  update(ctx, (v) => (!v.thread ? v : n === 0 ? { ...v, thread: undefined } : { ...v, thread: { ...v.thread, index: Math.min(v.thread.index, n - 1) } }))
+  toast(ctx, note.replyTo ? "reply deleted" : "comment deleted, with its replies")
+}
+
+const threadOf = (ctx: Ctx) => {
+  const note = selectedNote(ctx.store.get(), ctx.view)
+  return note ? threadRoot(ctx.store.get().notes, note.id) : undefined
+}
+
+function toggleResolved(ctx: Ctx): void {
+  const root = threadOf(ctx)
+  if (!root) return
+  if (root.resolvedAt) ctx.store.dispatch({ type: "note-reopened", noteId: root.id })
+  else ctx.store.dispatch({ type: "note-resolved", noteId: root.id, at: new Date().toISOString() })
+}
+
+const hasOpenComments = (ctx: Ctx) => openUserThreads(ctx.store.get()).length > 0
+
+/** A: the picker opens at once; agent panes join it when agent-api has listed them. */
+function openAgents(ctx: Ctx): Promise<void> | void {
+  const agents = ctx.agents
+  if (!agents) return
+  const fixed: AgentEntry[] = [
+    ...(ctx.delegate ? [{ kind: "new-pi" as const, label: "new pi beside vallow", detail: "new" }] : []),
+    { kind: "copy", label: "copy prompt", detail: "copy" },
+  ]
+  update(ctx, (v) => ({ ...v, overlay: "agents", agentPicker: { index: 0, entries: fixed, loading: true } }))
+  const root = ctx.store.get().root
+  const remembered = ctx.statePath ? loadState(ctx.statePath).agentPanes?.[root] : undefined
+  return agents
+    .list()
+    .catch(() => [])
+    .then((panes) => {
+      if (ctx.view.overlay !== "agents") return
+      const entries: AgentEntry[] = [...panes.map((p) => ({ kind: "pane" as const, ...p, detail: p.agent })), ...fixed]
+      const index = Math.max(0, entries.findIndex((e) => e.kind === "pane" && e.block === remembered))
+      update(ctx, (v) => ({ ...v, agentPicker: { index, entries, loading: false } }))
+    })
+}
+
+function stepAgent(ctx: Ctx, delta: number): void {
+  const n = ctx.view.agentPicker.entries.length
+  if (n === 0) return
+  update(ctx, (v) => ({ ...v, agentPicker: { ...v.agentPicker, index: (v.agentPicker.index + delta + n) % n } }))
+}
+
+async function sendComments(ctx: Ctx): Promise<void> {
+  const entry = ctx.view.agentPicker.entries[ctx.view.agentPicker.index]
+  update(ctx, (v) => ({ ...v, overlay: undefined }))
+  const agents = ctx.agents
+  if (!entry || !agents) return
+  const s = ctx.store.get()
+  const open = openUserThreads(s)
+  const what = open.length === 1 ? "1 open comment" : `${open.length} open comments`
+  if (entry.kind === "copy") {
+    ctx.app.copy(agents.prompt(s))
+    return toast(ctx, `copied the prompt for ${what}`)
+  }
+  if (entry.kind === "new-pi") return delegateFindings(ctx, [...new Set(open.map((n) => n.findingId))])
+  try {
+    await agents.send(entry.block, agents.prompt(s))
+  } catch (e) {
+    return toast(ctx, `send to ${entry.label}: ${e instanceof Error ? e.message : String(e)}`, "error")
+  }
+  if (ctx.statePath) {
+    try {
+      updateState(ctx.statePath, (st) => ({ ...st, agentPanes: { ...st.agentPanes, [s.root]: entry.block } }))
+    } catch {
+      // Sending worked; remembering the pane is a convenience.
+    }
+  }
+  toast(ctx, `sent ${what} to ${entry.agent} · ${entry.label}`, "success")
+}
+
 /** Every finding the focused list shows now, once each: what P hands over. */
 function listedIds(ctx: Ctx): string[] {
   return [...new Set(rowsOf(ctx.store.get(), ctx.view).map((r) => r.finding.id))]
@@ -344,7 +517,7 @@ async function suppressSelected(ctx: Ctx): Promise<void> {
     if (!r.ok) return toast(ctx, `suppress: ${r.reason}`, "error")
     writeSuppression(r.edit)
     ctx.store.dispatch({ type: "suppressed", findingId: row.finding.id })
-    update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, { ...r.edit, findingId: row.finding.id }] }))
+    update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, { kind: "comment", ...r.edit, findingId: row.finding.id }] }))
     lead = `suppressed ${row.at.path}:${r.edit.line} · u undo`
   } catch (e) {
     return toast(ctx, `suppress: ${e instanceof Error ? e.message : String(e)}`, "error")
@@ -353,16 +526,60 @@ async function suppressSelected(ctx: Ctx): Promise<void> {
 }
 
 async function undoSuppress(ctx: Ctx): Promise<void> {
-  const edit = ctx.view.suppressed.at(-1)
-  if (!edit) return
+  const last = ctx.view.suppressed.at(-1)
+  if (!last) return
+  const root = ctx.store.get().root
   try {
-    removeSuppression(edit)
+    if (last.kind === "comment") removeSuppression(last)
+    else revertConfigEdit(root, last.edit)
   } catch (e) {
     return toast(ctx, `undo: ${e instanceof Error ? e.message : String(e)}`, "error")
   }
-  ctx.store.dispatch({ type: "unsuppressed", findingId: edit.findingId })
+  ctx.store.dispatch({ type: "unsuppressed", findingId: last.findingId })
   update(ctx, (v) => ({ ...v, suppressed: v.suppressed.slice(0, -1) }))
-  await runEngine(ctx, `removed suppression at ${relative(ctx.store.get().root, edit.path)}:${edit.line}`)
+  const lead = last.kind === "comment" ? `removed suppression at ${relative(root, last.path)}:${last.line}` : `undid: ${last.summary}`
+  await runEngine(ctx, lead)
+}
+
+const IGNORE_SCOPES: readonly IgnoreScope[] = ["export", "file", "dependency"]
+
+/** Menu i: the config entries that would silence the finding. None fits: say why instead. */
+async function openIgnore(ctx: Ctx): Promise<void> {
+  const f = selectedRow(ctx.store.get(), ctx.view)?.finding
+  if (!f) return
+  update(ctx, (v) => ({ ...v, overlay: "ignore", ignorePicker: { findingId: f.id, options: [], index: 0, loading: true } }))
+  const existing = await readConfig(ctx.store.get().root)
+  if (ctx.view.overlay !== "ignore" || ctx.view.ignorePicker.findingId !== f.id) return
+  const results = IGNORE_SCOPES.map((scope) => ({ scope, r: ignoreEdit(f, scope, existing) }))
+  const options: IgnoreOption[] = results.flatMap(({ scope, r }) => (r.ok ? [{ scope, summary: r.summary, edit: r.edit }] : []))
+  if (options.length === 0) {
+    update(ctx, (v) => ({ ...v, overlay: undefined }))
+    // "already in" says more than "not an export", so it wins.
+    const reasons = results.flatMap(({ r }) => (r.ok ? [] : [r.reason]))
+    return toast(ctx, `ignore: ${reasons.find((x) => x.startsWith("already")) ?? reasons[0] ?? "nothing fits"}`, "error")
+  }
+  update(ctx, (v) => ({ ...v, ignorePicker: { ...v.ignorePicker, options, loading: false } }))
+}
+
+function stepIgnore(ctx: Ctx, delta: number): void {
+  const n = ctx.view.ignorePicker.options.length
+  if (n > 0) update(ctx, (v) => ({ ...v, ignorePicker: { ...v.ignorePicker, index: (v.ignorePicker.index + delta + n) % n } }))
+}
+
+async function writeIgnore(ctx: Ctx): Promise<void> {
+  const { findingId, options, index } = ctx.view.ignorePicker
+  const o = options[index]
+  update(ctx, (v) => ({ ...v, overlay: undefined }))
+  if (!o) return
+  try {
+    writeConfigEdit(ctx.store.get().root, o.edit)
+  } catch (e) {
+    return toast(ctx, `ignore: ${e instanceof Error ? e.message : String(e)}`, "error")
+  }
+  // Like a suppress: the finding leaves the report without being fixed.
+  ctx.store.dispatch({ type: "suppressed", findingId })
+  update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, { kind: "config", findingId, summary: o.summary, edit: o.edit }] }))
+  await runEngine(ctx, `${o.summary} (${o.edit.path}) · u undo`)
 }
 
 function copySelected(ctx: Ctx): void {
@@ -648,11 +865,35 @@ export const commands: readonly Command[] = [
     },
   },
 
+  // Comments: m writes, t walks a finding's threads, A sends the open ones to an agent.
+  { id: "comment.new", agent: { refused: "writes as the user" }, keys: ["m"], label: "comment", group: "Finding", modes: ["normal", "thread"], enabled: (c) => commentTarget(c) !== undefined, run: (c) => openComposer(c, commentTarget(c) ?? "") },
+  { id: "thread.open", agent: "safe", keys: ["t"], label: "comments on this finding", group: "Finding", modes: N, enabled: (c) => { const id = selectedRow(c.store.get(), c.view)?.finding.id; return id !== undefined && threadNotes(c.store.get(), c.view, id).length > 0 }, run: openThread },
+  { id: "agents.open", agent: { refused: "sends the user's comments to an agent" }, keys: ["A"], label: "send comments to my agent", group: "Finding", modes: ["normal", "thread"], enabled: (c) => c.agents !== undefined && hasOpenComments(c), run: openAgents },
+  { id: "thread.down", agent: "safe", keys: ["j", "down"], label: "next note", group: "Finding", modes: ["thread"], enabled: always, run: (c) => stepNote(c, 1) },
+  { id: "thread.up", agent: "safe", keys: ["k", "up"], label: "previous note", group: "Finding", modes: ["thread"], enabled: always, run: (c) => stepNote(c, -1) },
+  { id: "thread.reply", agent: { refused: "writes as the user" }, keys: ["r"], label: "reply", group: "Finding", modes: ["thread"], footer: 1, enabled: (c) => selectedNote(c.store.get(), c.view) !== undefined, run: (c) => { const n = selectedNote(c.store.get(), c.view); if (n) openComposer(c, n.findingId, n.id) } },
+  { id: "thread.resolve", agent: { refused: "changes the user's thread" }, keys: ["R"], label: (c) => (threadOf(c)?.resolvedAt ? "reopen" : "resolve"), group: "Finding", modes: ["thread"], footer: 2, enabled: (c) => threadOf(c) !== undefined, run: toggleResolved },
+  { id: "thread.delete", agent: { refused: "deletes the user's note" }, keys: ["x"], label: "delete", group: "Finding", modes: ["thread"], footer: 4, enabled: (c) => selectedNote(c.store.get(), c.view)?.author === "user", run: deleteNote },
+  { id: "thread.close", agent: "safe", keys: ["escape"], label: "back to the list", group: "Finding", modes: ["thread"], footer: 6, enabled: always, run: (c) => update(c, (v) => ({ ...v, thread: undefined })) },
+  { id: "composer.save", agent: { refused: "writes as the user" }, keys: ["ctrl+s"], label: "save", group: "Finding", modes: ["composer"], footer: 1, enabled: always, run: saveComment },
+  { id: "composer.newline", agent: "safe", keys: ["enter"], label: "new line", group: "Finding", modes: ["composer"], footer: 2, enabled: always, run: (c) => typeComment(c, `${c.view.composer?.text ?? ""}\n`) },
+  { id: "composer.erase", agent: "safe", keys: ["backspace"], label: "erase", group: "Finding", modes: ["composer"], enabled: always, run: (c) => typeComment(c, [...(c.view.composer?.text ?? "")].slice(0, -1).join("")) },
+  { id: "composer.cancel", agent: "safe", keys: ["escape"], label: "close, keep draft", group: "Finding", modes: ["composer"], footer: 3, enabled: always, run: keepDraft },
+  { id: "agents.down", agent: "safe", keys: ["j", "down"], label: "next", group: "Finding", modes: ["agents"], enabled: always, run: (c) => stepAgent(c, 1) },
+  { id: "agents.up", agent: "safe", keys: ["k", "up"], label: "previous", group: "Finding", modes: ["agents"], enabled: always, run: (c) => stepAgent(c, -1) },
+  { id: "agents.send", agent: { refused: "sends the user's comments to an agent" }, keys: ["enter", "A"], label: "send", group: "Finding", modes: ["agents"], footer: 1, enabled: (c) => !c.view.agentPicker.loading && c.view.agentPicker.entries.length > 0, run: sendComments },
+  { id: "agents.close", agent: "safe", keys: ["escape"], label: "close", group: "Finding", modes: ["agents"], footer: 2, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
+
   // The action menu: its keys only, and any other key closes it (handleKey).
   { id: "menu.suppress", agent: { refused: "writes a source file" }, keys: ["s"], label: "suppress", group: "Finding", modes: ["menu"], footer: 1, enabled: always, run: (c) => (closeMenu(c), suppressSelected(c)) },
   { id: "menu.open-editor", agent: { refused: "hands the terminal to $EDITOR" }, keys: ["o", "enter"], label: "open", group: "Finding", modes: ["menu"], footer: 2, enabled: always, run: (c) => (closeMenu(c), openSelected(c)) },
   { id: "menu.copy", agent: { refused: "overwrites the user's clipboard" }, keys: ["y"], label: "copy", group: "Finding", modes: ["menu"], footer: 3, enabled: always, run: (c) => (closeMenu(c), copySelected(c)) },
+  { id: "menu.ignore", agent: { refused: "writes the project's fallow config" }, keys: ["f"], label: "ignore in .fallowrc", group: "Finding", modes: ["menu"], footer: 3.5, enabled: (c) => selectedRow(c.store.get(), c.view)?.finding.type === "dead-code", run: openIgnore },
   { id: "menu.close", agent: "safe", keys: ["escape"], label: "close", group: "Finding", modes: ["menu"], footer: 4, enabled: always, run: closeMenu },
+  { id: "ignore.down", agent: "safe", keys: ["j", "down"], label: "next", group: "Finding", modes: ["ignore"], enabled: always, run: (c) => stepIgnore(c, 1) },
+  { id: "ignore.up", agent: "safe", keys: ["k", "up"], label: "previous", group: "Finding", modes: ["ignore"], enabled: always, run: (c) => stepIgnore(c, -1) },
+  { id: "ignore.write", agent: { refused: "writes the project's fallow config" }, keys: ["enter"], label: "write it", group: "Finding", modes: ["ignore"], footer: 1, enabled: (c) => !c.view.ignorePicker.loading && c.view.ignorePicker.options.length > 0, run: writeIgnore },
+  { id: "ignore.close", agent: "safe", keys: ["escape"], label: "cancel", group: "Finding", modes: ["ignore"], footer: 2, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
 
   // View
   { id: "filter.open", agent: "safe", keys: ["/"], label: "filter", group: "View", modes: N, footer: 4, enabled: always, run: (c) => setFilter(c, "", true) },
@@ -675,7 +916,7 @@ export const commands: readonly Command[] = [
   { id: "palette.down", agent: "safe", keys: ["down", "ctrl+n"], label: "next", group: "App", modes: ["palette"], enabled: always, run: (c) => stepPalette(c, 1) },
   { id: "palette.up", agent: "safe", keys: ["up", "ctrl+p"], label: "previous", group: "App", modes: ["palette"], enabled: always, run: (c) => stepPalette(c, -1) },
   { id: "palette.erase", agent: "safe", keys: ["backspace"], label: "erase", group: "App", modes: ["palette"], enabled: always, run: (c) => setPaletteQuery(c, [...c.view.palette.query].slice(0, -1).join("")) },
-  { id: "help.open", agent: "safe", keys: ["?"], label: "help", group: "App", modes: N, footer: 6, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: "help", helpScroll: 0 })) },
+  { id: "help.open", agent: "safe", keys: ["?"], label: "help", group: "App", modes: ["normal", "thread"], footer: 6, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: "help", helpScroll: 0 })) },
   { id: "help.down", agent: "safe", keys: ["j", "down"], label: "scroll down", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, 1) },
   { id: "help.up", agent: "safe", keys: ["k", "up"], label: "scroll up", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, -1) },
   { id: "help.page-down", agent: "safe", keys: ["ctrl+d", "pagedown"], label: "half page down", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, halfPage(c)) },
@@ -683,8 +924,8 @@ export const commands: readonly Command[] = [
   { id: "help.top", agent: "safe", keys: ["g"], label: "top", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, -Infinity) },
   { id: "help.bottom", agent: "safe", keys: ["G"], label: "bottom", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, Infinity) },
   { id: "help.close", agent: "safe", keys: ["?", "escape"], label: "close", group: "App", modes: ["help"], footer: 1, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
-  { id: "app.quit", agent: { refused: "closes the user's session" }, keys: ["q"], label: "quit", group: "App", modes: ["normal", "help"], footer: 7, enabled: always, run: quit },
-  { id: "app.interrupt", agent: { refused: "closes the user's session" }, keys: ["ctrl+c"], label: "quit", group: "App", modes: ["normal", "help", "menu", "themes", "filter", "palette"], enabled: always, run: quit },
+  { id: "app.quit", agent: { refused: "closes the user's session" }, keys: ["q"], label: "quit", group: "App", modes: ["normal", "help", "thread"], footer: 7, enabled: always, run: quit },
+  { id: "app.interrupt", agent: { refused: "closes the user's session" }, keys: ["ctrl+c"], label: "quit", group: "App", modes: ["normal", "help", "menu", "themes", "filter", "palette", "composer", "agents", "thread", "ignore"], enabled: always, run: quit },
 ]
 
 function tableOf(ctx: Ctx): readonly Command[] {
@@ -765,12 +1006,19 @@ export function dispatchKey(key: Key, ctx: Ctx): { handled: boolean; done: Promi
     setPaletteQuery(ctx, ctx.view.palette.query + key.text)
     return { handled: true, done: Promise.resolve() }
   }
+  if (mode === "composer" && isText(key)) {
+    typeComment(ctx, (ctx.view.composer?.text ?? "") + key.text)
+    return { handled: true, done: Promise.resolve() }
+  }
   const cmd = commandFor(key, ctx)
   // A key like ] runs its own command at once and also starts "] n".
   const prefix = sequenceStart(key, ctx)
   if (prefix !== undefined) startSequence(ctx, prefix)
   if (!cmd) {
-    if (prefix !== undefined || mode === "palette") return { handled: true, done: Promise.resolve() }
+    // Overlays and thread mode are modal: a key they do not bind does nothing behind them.
+    if (prefix !== undefined || mode === "palette" || mode === "composer" || mode === "agents" || mode === "thread" || mode === "ignore") {
+      return { handled: true, done: Promise.resolve() }
+    }
     // Menu and help are modal: a key they do not bind closes the menu and does nothing else.
     if (mode === "menu") closeMenu(ctx)
     return { handled: mode !== "normal", done: Promise.resolve() }
