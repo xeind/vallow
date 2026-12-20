@@ -13,6 +13,8 @@
   from `files`, class member rule and `Parent.member` symbol, location
   from `imported_from`. Fixture members-unlisted-3.33.1.json, 2 tests.
 
+- ignore(root, finding, scope) (uncommitted, /tmp/vallow-commit-engine.txt): src/engines/ignore.ts, 10 tests; ux writes edit.after. Not handled: fallow.toml or package.json "fallow" config; glob characters in paths are not escaped.
+
 ## In progress
 - Nothing. Stop editing until core answers the merge request.
 

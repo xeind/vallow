@@ -1,0 +1,11 @@
+{
+  // entry points fallow cannot see
+  "entry": ["src/main.ts"], // main
+  "ignoreFindings": [
+    "src/generated/**", // codegen
+  ],
+  /* exports kept for the plugin API */
+  "ignoreExports": [
+    { "file": "src/api.ts", "exports": ["handler"] }
+  ]
+}
