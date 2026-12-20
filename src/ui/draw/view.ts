@@ -6,7 +6,7 @@ import { openUserThreads } from "../../core/session.ts"
 import type { Panel, Session } from "../../core/types.ts"
 import { type HelpEntry, type Mode, modeOf } from "../commands.ts"
 import type { Motion } from "../motion/motion.ts"
-import { PANELS, type Toast, type ViewState } from "../state.ts"
+import { type Composer, PANELS, type Toast, type ViewState } from "../state.ts"
 import { ink, paintGround } from "../theme/roles.ts"
 import { drawHeader, drawHelp, drawStatus } from "./chrome.ts"
 import { type ComposerBox, drawChooser, drawComposer, drawMenu } from "./chooser.ts"
@@ -14,7 +14,6 @@ import { rememberDelegated } from "./delegation.ts"
 import { type DetailContext, drawDetail } from "./detail.ts"
 import { drawNotes } from "./notes.ts"
 import { drawAreaPanel, selectedRowRect } from "./list.ts"
-import { type ComposerView, loopOf, overlayOf } from "./loop_stub.ts"
 import { cloneNames, show } from "./model.ts"
 
 // a mode without its own word shows its name, so a new mode still says where keys go
@@ -191,21 +190,20 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
       index: v.themePicker.index,
       empty: "no themes",
     }, enter)
-  const loop = loopOf(v)
-  if (overlayOf(v) === "composer" && loop.composer) drawComposer(frame, l.detail, composerBox(session, loop.composer), enter)
-  if (overlayOf(v) === "agents" && loop.agentPicker) {
+  if (v.overlay === "composer" && v.composer) drawComposer(frame, l.detail, composerBox(session, v.composer), enter)
+  if (v.overlay === "agents") {
     const open = openUserThreads(session).length
     drawChooser(frame, {
       title: open > 0 ? `Send ${open} open comment${open === 1 ? "" : "s"} to` : "Send comments to",
-      rows: loop.agentPicker.entries.map((e) => ({ label: e.label, ...(e.detail ? { note: e.detail } : {}) })),
-      index: loop.agentPicker.index,
-      empty: "no agent panes in this session",
+      rows: v.agentPicker.entries.map((e) => ({ label: e.label, note: e.detail })),
+      index: v.agentPicker.index,
+      empty: v.agentPicker.loading ? "looking for agent panes…" : "no agent panes in this session",
     }, enter)
   }
 }
 
 /** The composer's title: what the comment is on, or whose note it answers. */
-function composerBox(session: Session, c: ComposerView): ComposerBox {
+function composerBox(session: Session, c: Composer): ComposerBox {
   const to = c.replyTo ? session.notes.find((n) => n.id === c.replyTo) : undefined
   if (to) {
     // the box may cover the note it answers: its first words stay in view

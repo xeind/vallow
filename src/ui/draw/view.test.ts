@@ -10,7 +10,7 @@ import type { Engine, FlagFinding, RunResult } from "../../core/types.ts"
 import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
 import { type AppDeps, themeControl, vallowApp } from "../app.ts"
-import { initialView, type AgentEntry, type ViewState } from "../state.ts"
+import { initialView, type ViewState } from "../state.ts"
 import { currentTheme, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
 import { ancestryIdle } from "./ancestry.ts"
 import { alignedRows, wordChanges } from "./compare.ts"
@@ -574,23 +574,34 @@ test("the composer opens over the bottom of the Detail pane, with the draft and 
   }
 })
 
-test("A lists agent panes with the open count in the title", async () => {
-  const entries: AgentEntry[] = [
-    { kind: "pane", block: "block:3", agent: "agy", label: "agy · block 3", detail: "agy" },
-    { kind: "new-pi", label: "new pi beside vallow", detail: "new" },
-    { kind: "copy", label: "copy prompt", detail: "copy" },
-  ]
-  const start: ViewState = { ...initialView(), overlay: "agents", agentPicker: { index: 0, entries, loading: false } }
-  const { store, t, press } = setup(120, 40, report(), ROOT, { start })
+test("A opens the picker with the user's agent panes and the open count, and enter sends there", async () => {
+  const sent: { block: string; prompt: string }[] = []
+  const agents = {
+    list: async () => [{ block: "block:agy-1", agent: "agy", label: "agy · vallow-review" }],
+    send: async (block: string, prompt: string) => void sent.push({ block, prompt }),
+    prompt: () => "answer my comments",
+  }
+  const { store, t, press } = setup(120, 40, report(), ROOT, { agents })
   withThreads(store, store.get().result?.findings[0]?.id ?? "")
+  await press("A")
   await press()
   matchesScreen("agents-120x40", t.screen())
   assert.ok(t.find("Send 2 open comments to"))
-  assert.ok(t.find("new pi beside vallow"))
+  assert.ok(t.find("agy · vallow-review"), "the pane the fake list found")
+  assert.ok(t.find("copy prompt"))
+  await press("enter")
+  assert.deepEqual(sent, [{ block: "block:agy-1", prompt: "answer my comments" }])
+})
+
+test("A stays off without the session server's agents", async () => {
+  const { store, t, press } = setup(120, 40)
+  withThreads(store, store.get().result?.findings[0]?.id ?? "")
+  await press("A")
+  assert.ok(!t.find("Send 2 open comments to"))
 })
 
 test("thread mode marks the selected note and gives the thread the preview's room", async () => {
-  const start = { ...initialView(), panel: "dupes" as const, thread: { findingId: CLONE, index: 1 } }
+  const start = { ...initialView(), panel: "dupes" as const, thread: { findingId: CLONE, index: 2 } }
   const { store, t, press } = setup(120, 40, report(), ROOT, { start: start as ViewState })
   withThreads(store, "")
   await press()

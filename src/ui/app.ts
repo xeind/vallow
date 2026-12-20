@@ -44,6 +44,8 @@ export interface AppDeps {
   commands?: readonly Command[]
   /** Hands findings to a coding agent: the session server's delegate. p and P are off without it. */
   delegate?: Ctx["delegate"]
+  /** The user's agent panes and the comments prompt: the session server's agents. A is off without it. */
+  agents?: Ctx["agents"]
   /** Wall clock, for elapsed times and toasts; tests pin it. */
   now?: () => number
   /** The view to start with (ux's startView); initialView() when absent. */
@@ -109,6 +111,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
     args: deps.args,
     commands: deps.commands ?? commands,
     ...(deps.delegate ? { delegate: deps.delegate } : {}),
+    ...(deps.agents ? { agents: deps.agents } : {}),
     ...(deps.themes ? { themes: deps.themes } : {}),
     ...(deps.statePath ? { statePath: deps.statePath } : {}),
   }

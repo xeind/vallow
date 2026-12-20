@@ -4,14 +4,13 @@ import { basename } from "node:path"
 import { type Frame, type Rect, text, widthOf, wrap } from "tui"
 import type { Session } from "../../core/types.ts"
 import type { FirstScreen } from "../flows/first_minute.ts"
-import { comparedCopies, selectedRow, type ViewState } from "../state.ts"
+import { comparedCopies, selectedRow, threadNotes, type ViewState } from "../state.ts"
 import { areaColor, identity, ink, markColor, mix, onColor, palette, type Role } from "../theme/roles.ts"
 import { ancestryOf } from "./ancestry.ts"
 import { drawPreview } from "./code.ts"
 import { drawCompare } from "./compare.ts"
 import { fit } from "./list.ts"
 import { cloneNames, human, show } from "./model.ts"
-import { loopOf, threadNotes } from "./loop_stub.ts"
 import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
 import { drawThread } from "./thread.ts"
 
@@ -215,7 +214,7 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
 
   // the comment threads; in thread mode they take the room the preview had
   const notes = threadNotes(c.session, c.view, row.finding.id)
-  const mode = loopOf(c.view).thread
+  const mode = c.view.thread
   const selected = mode?.findingId === row.finding.id ? mode.index : undefined
   if ((c.thread !== false || selected !== undefined) && notes.length > 0 && y + 7 < end) {
     y++
