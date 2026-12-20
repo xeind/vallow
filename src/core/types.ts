@@ -152,6 +152,10 @@ export interface Note {
   findingId: string
   body: string
   createdAt: string
+  /** The note this one answers; a thread is a root note and its replies. */
+  replyTo?: string
+  /** Set when the thread is done; only root notes are resolved. */
+  resolvedAt?: string
 }
 
 export type MarkTone = "info" | "warning" | "error" | "dim"

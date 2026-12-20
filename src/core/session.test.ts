@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { findingId, uniqueIds } from "./id.ts"
-import { createSession, fixedIds, reduce } from "./session.ts"
+import { createSession, fixedIds, openUserThreads, reduce, threadRoot } from "./session.ts"
 import type { DeadCodeFinding, RunResult } from "./types.ts"
 
 function unused(symbol: string, line: number): DeadCodeFinding {
@@ -123,6 +123,25 @@ test("a suppressed finding leaves the report without counting as fixed; undo cou
   assert.deepEqual(fixedIds(s), [])
   s = reduce(s, { type: "unsuppressed", findingId: a })
   assert.deepEqual(fixedIds(s), [a])
+})
+
+test("threads: a reply resolves its root; open user threads leave the list when resolved", () => {
+  const note = (id: string, author: "user" | "agent", replyTo?: string) => ({
+    id, author, findingId: "f", body: id, createdAt: "2026-12-20", ...(replyTo ? { replyTo } : {}),
+  })
+  let s = createSession("/p", "fallow")
+  for (const n of [note("u1", "user"), note("a1", "agent", "u1"), note("u2", "user", "a1"), note("u3", "user"), note("a9", "agent")]) {
+    s = reduce(s, { type: "note-added", note: n })
+  }
+  assert.deepEqual(openUserThreads(s).map((n) => n.id), ["u1", "u3"])
+  assert.equal(threadRoot(s.notes, "u2")?.id, "u1")
+  s = reduce(s, { type: "note-resolved", noteId: "u2", at: "t1" })
+  assert.equal(s.notes.find((n) => n.id === "u1")?.resolvedAt, "t1")
+  assert.equal(s.notes.find((n) => n.id === "u2")?.resolvedAt, undefined)
+  assert.deepEqual(openUserThreads(s).map((n) => n.id), ["u3"])
+  s = reduce(s, { type: "note-reopened", noteId: "a1" })
+  assert.ok(!("resolvedAt" in (s.notes.find((n) => n.id === "u1") ?? {})))
+  assert.equal(reduce(s, { type: "note-resolved", noteId: "nope", at: "t" }), s)
 })
 
 test("notes are added and removed by id", () => {

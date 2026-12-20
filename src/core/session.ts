@@ -9,6 +9,8 @@ export type SessionAction =
   | { type: "focus"; findingId: string }
   | { type: "note-added"; note: Note }
   | { type: "note-removed"; noteId: string }
+  | { type: "note-resolved"; noteId: string; at: string }
+  | { type: "note-reopened"; noteId: string }
   /** Replaces a mark with the same id. */
   | { type: "mark-added"; mark: Mark }
   /** Clears the finding's marks, or every mark without findingId. */
@@ -50,6 +52,20 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, focus: a.findingId }
     case "note-added":
       return { ...s, notes: [...s.notes, a.note] }
+    case "note-resolved":
+    case "note-reopened": {
+      const root = threadRoot(s.notes, a.noteId)
+      if (!root) return s
+      return {
+        ...s,
+        notes: s.notes.map((n) => {
+          if (n.id !== root.id) return n
+          if (a.type === "note-resolved") return { ...n, resolvedAt: a.at }
+          const { resolvedAt: _, ...open } = n
+          return open
+        }),
+      }
+    }
     case "note-removed":
       return { ...s, notes: s.notes.filter((n) => n.id !== a.noteId) }
     case "mark-added":
@@ -77,6 +93,22 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, marks: findingId === undefined ? [] : s.marks.filter((m) => m.findingId !== findingId) }
     }
   }
+}
+
+/** The root note of the thread that holds noteId. */
+export function threadRoot(notes: readonly Note[], noteId: string): Note | undefined {
+  let n = notes.find((x) => x.id === noteId)
+  for (let hops = 0; n?.replyTo !== undefined && hops < notes.length; hops++) {
+    const parent = notes.find((x) => x.id === n?.replyTo)
+    if (!parent) break
+    n = parent
+  }
+  return n
+}
+
+/** Root notes by the user that no one has resolved: what an agent should answer. */
+export function openUserThreads(s: Session): Note[] {
+  return s.notes.filter((n) => n.author === "user" && n.replyTo === undefined && n.resolvedAt === undefined)
 }
 
 /** Ids from the first run that the latest run no longer reports. */
