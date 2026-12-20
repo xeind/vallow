@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { runCli } from "./cli/index.ts"
+import { keepNotes, notesPath } from "./core/notes_file.ts"
 import { createStore } from "./core/store.ts"
 import type { Engine } from "./core/types.ts"
 import { parseAudit } from "./engines/audit.ts"
@@ -83,10 +84,15 @@ async function main(argv: string[]): Promise<number> {
       ? auditEngine(fallow, o.base)
       : fallow
   const store = createStore(root, engine.name)
+  // the project's saved comments come back before anything reads the store, so none toasts as new
+  const stopSaving = keepNotes(store, notesPath(root))
   const server = await startSessionServer({ store, engine, args: o.args })
   try {
-    return await runVallow({ store, engine, args: o.args, delegate: (ids) => server.delegate(ids) })
+    // A sends the open comments to one of the user's agent panes; the server builds the prompt with its own id
+    const agents = { list: () => server.agents.list(), send: (block: string, prompt: string) => server.agents.send(block, prompt), prompt: () => server.agents.prompt() }
+    return await runVallow({ store, engine, args: o.args, delegate: (ids) => server.delegate(ids), agents })
   } finally {
+    stopSaving()
     await server.close()
   }
 }

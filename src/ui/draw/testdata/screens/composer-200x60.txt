@@ -6,15 +6,15 @@
 │                                                                              ││  Tokens      108                                                             ││  │ build imports it.                 │
 │                                                                              ││  Loc 1       src/components/blog/PullQuoteCard.tsx:51–94                     ││                                      │
 │                                                                              ││  Loc 2       src/components/hero/HeroSection.tsx:46–92                       ││ ▌PullQuoteCard.tsx:51 ↔ HeroSection… │
+│                                                                              ││                                                                              ││  ✓ ✎ you  1h ago · resolved          │
+│                                                                              ││ cannot read src/components/blog/PullQuoteCard.tsx                            ││  │ Rename the prop too.              │
 │                                                                              ││                                                                              ││  ✎ you  30m ago                      │
-│                                                                              ││ cannot read src/components/blog/PullQuoteCard.tsx                            ││  │ Why do these two differ at all?   │
+│                                                                              ││                                                                              ││  │ Why do these two differ at all?   │
 │                                                                              ││                                                                              ││  │ Pick one.                         │
 │                                                                              ││                                                                              ││    ↳ ◆ agent  10m ago                │
 │                                                                              ││                                                                              ││    │ HeroSection's copy adds an      │
 │                                                                              ││                                                                              ││    │ aria-label; I will keep that    │
 │                                                                              ││                                                                              ││    │ one.                            │
-│                                                                              ││                                                                              ││  ✓ ✎ you  1h ago · resolved          │
-│                                                                              ││                                                                              ││  │ Rename the prop too.              │
 │                                                                              ││                                                                              ││                                      │
 │                                                                              ││                                                                              ││                                      │
 │                                                                              ││                                                                              ││                                      │

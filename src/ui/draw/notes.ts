@@ -2,11 +2,10 @@
 // activity first, each with its threads. The selected finding is marked.
 import { type Frame, type Rect, text, wrap } from "tui"
 import type { Session } from "../../core/types.ts"
-import { selectedRow, type ViewState } from "../state.ts"
+import { selectedRow, threadNotes, type ViewState } from "../state.ts"
 import { ink, palette } from "../theme/roles.ts"
 import { fit } from "./list.ts"
 import { cloneNames, show } from "./model.ts"
-import { loopOf, threadNotes } from "./loop_stub.ts"
 import { drawPanel } from "./panel.ts"
 import { drawThread } from "./thread.ts"
 
@@ -47,7 +46,7 @@ export function drawNotes(frame: Frame, r: Rect, c: NotesContext): void {
     const name = f ? show({ finding: f, at: f.at, depth: 0 }, names).title : `${id} (gone)`
     text(frame, box.x, y, here ? "▌" : " ", ink(frame, { fg: "accent" }), box)
     text(frame, box.x + 1, y++, fit(name, box.columns - 1), ink(frame, { fg: f ? "accent" : "dim", bold: here }), box)
-    const mode = loopOf(c.view).thread
+    const mode = c.view.thread
     const thread = threadNotes(c.session, c.view, id)
     const inner = { ...box, x: box.x + 1, columns: box.columns - 1 }
     y = drawThread(frame, inner, y, end, { notes: thread, now: c.now, ...(mode?.findingId === id ? { selected: mode.index } : {}) }).y + 1

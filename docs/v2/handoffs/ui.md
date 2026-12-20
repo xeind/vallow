@@ -6,10 +6,10 @@ Finished (uncommitted until core lands /tmp/vallow-commit-ui.txt): wave3 loop, u
 - Composer (chooser.ts drawComposer) over the bottom of Detail; a reply quotes the note it answers. Agent picker via drawChooser, title "Send N open comments to".
 - themes.pinned from config.theme (ux's request) replaces ui's own themePinned.
 
-Stub: draw/loop_stub.ts holds ux's announced fields (composer, thread, agentPicker, threadNotes) and overlays "composer" and "agents". When ux's state.ts has them: delete the stub, import from state.ts, rerun view.test.ts (tests build those views with `as ViewState`).
+Wired: main.ts passes server.agents to the TUI as ctx.agents (A), and keepNotes(store, notesPath(root)) runs before the TUI starts. loop_stub.ts is gone; draw/ reads ux's state.ts.
 
 Next 3 steps:
-1. Swap the stub for ux's state.ts once it lands; check AgentEntry's real fields for the picker's right-hand note.
+1. Draw ux's "ignore" overlay if ux asks (the confirm diff for ignore in .fallowrc).
 2. Live loop in Rex with agent-api's `note reply` / `note resolve`: reply toast, ◆ pulse, ✓ resolved.
 3. Mode badges for "composer" and "agents" come from ux's modeOf; check they read well in the status line.
 
