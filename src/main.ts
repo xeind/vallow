@@ -7,17 +7,23 @@ import { resolve } from "node:path"
 import { runCli } from "./cli/index.ts"
 import { createStore } from "./core/store.ts"
 import type { Engine } from "./core/types.ts"
-import { fallowEngine, parseReport } from "./engines/fallow.ts"
+import { parseAudit } from "./engines/audit.ts"
+import { type FallowEngine, fallowEngine, parseReport } from "./engines/fallow.ts"
 import { startSessionServer } from "./session/server.ts"
 import { runVallow } from "./ui/app.ts"
 
-const USAGE = `Usage: vallow [--root DIR] [--fallow CMD] [--input REPORT.json] [-- fallow args]
+const USAGE = `Usage: vallow [--root DIR] [--base [REF]] [--fallow CMD] [--input REPORT.json] [-- fallow args]
+
+  --base [REF]  review a branch: run \`fallow audit\` against REF, or against
+                the merge base fallow finds when REF is left out
        vallow session …    vallow skill …`
 
 interface Options {
   root: string
   fallow: string
   input?: string
+  /** Set for a branch review: the ref, or "" to let fallow find the merge base. */
+  base?: string
   args: string[]
 }
 
@@ -32,6 +38,7 @@ function parseArgs(argv: string[]): Options | string {
     } else if (a === "--root") o.root = value()
     else if (a === "--fallow") o.fallow = value()
     else if (a === "--input") o.input = value()
+    else if (a === "--base") o.base = argv[i + 1] !== undefined && !argv[i + 1]?.startsWith("-") ? value() : ""
     else if (a === "-h" || a === "--help") return USAGE
     else if (!a.startsWith("-") && o.root === ".") o.root = a
     else return `unknown argument: ${a}\n${USAGE}`
@@ -40,10 +47,18 @@ function parseArgs(argv: string[]): Options | string {
 }
 
 /** An engine that reads a saved report instead of running fallow: for demos and screenshots. */
-function reportEngine(path: string): Engine {
+function reportEngine(path: string, audit: boolean): Engine {
   return {
     name: "fallow",
-    run: async () => parseReport(readFileSync(path, "utf8")),
+    run: async () => (audit ? parseAudit : parseReport)(readFileSync(path, "utf8")),
+  }
+}
+
+/** Runs `fallow audit` on every run, so a re-run reviews the branch again. */
+function auditEngine(fallow: FallowEngine, base: string): Engine {
+  return {
+    name: fallow.name,
+    run: (root, opts) => fallow.audit(root, { ...opts, ...(base ? { base } : {}) }),
   }
 }
 
@@ -56,11 +71,16 @@ async function main(argv: string[]): Promise<number> {
     return o === USAGE ? 0 : 2
   }
   const root = resolve(o.root)
-  const engine = o.input ? reportEngine(resolve(o.input)) : fallowEngine(o.fallow)
+  const fallow = fallowEngine(o.fallow)
+  const engine = o.input
+    ? reportEngine(resolve(o.input), o.base !== undefined)
+    : o.base !== undefined
+      ? auditEngine(fallow, o.base)
+      : fallow
   const store = createStore(root, engine.name)
   const server = await startSessionServer({ store, engine, args: o.args })
   try {
-    return await runVallow({ store, engine, args: o.args })
+    return await runVallow({ store, engine, args: o.args, delegate: (ids) => server.delegate(ids) })
   } finally {
     await server.close()
   }

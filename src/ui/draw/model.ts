@@ -2,7 +2,7 @@
 // stats. ux's state.ts decides which rows exist and which is selected; this
 // file only says how each one reads.
 import { basename, dirname } from "node:path"
-import type { Finding, Location, Session } from "../../core/types.ts"
+import type { ComplexityFinding, Finding, Location, Session } from "../../core/types.ts"
 import type { Severity } from "../theme/roles.ts"
 import type { Group, Row } from "../state.ts"
 
@@ -41,6 +41,12 @@ export function severityOf(word: string): Severity {
     default:
       return 0
   }
+}
+
+/** fallow's grade when given; `exceeded` names thresholds, not how bad, so it is only the fallback. */
+export function complexitySeverity(f: ComplexityFinding): Severity {
+  if (f.severity === undefined) return severityOf(f.exceeded)
+  return f.severity === "critical" ? 2 : f.severity === "high" ? 1 : 0
 }
 
 /** Drops empty and zero values so the stats table stays tight. */
@@ -123,12 +129,13 @@ export function show(row: Row, names: Map<string, { name: string; ident: number 
         ...plain,
         title: f.symbol,
         note: f.at.path,
-        severity: severityOf(f.exceeded),
+        severity: complexitySeverity(f),
         stats: stats([
           ["File", f.at.path],
           ["Cyclomatic", f.cyclomatic],
           ["Cognitive", f.cognitive],
           ["Lines", f.lineCount],
+          ["Severity", f.severity],
           ["Exceeded", f.exceeded],
         ]),
       }
@@ -181,7 +188,7 @@ export function show(row: Row, names: Map<string, { name: string; ident: number 
 export function groupSummary(g: Group): { count: number; worst: Severity } {
   let worst: Severity = 0
   for (const f of g.findings) {
-    const s = f.type === "complexity" ? severityOf(f.exceeded) : f.type === "target" ? severityOf(f.priority) : 0
+    const s = f.type === "complexity" ? complexitySeverity(f) : f.type === "target" ? severityOf(f.priority) : 0
     if (s > worst) worst = s
   }
   return { count: g.findings.length, worst }

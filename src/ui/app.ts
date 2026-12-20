@@ -4,11 +4,12 @@ import { type AppOptions, type Frame, runApp } from "tui"
 import { rerun, type Store } from "../core/store.ts"
 import type { Engine } from "../core/types.ts"
 import { loadConfig } from "../config/config.ts"
-import { type AppControl, bindCommands, type Command, commands, type Ctx, dispatchKey, footerHints, helpEntries, toast } from "./commands.ts"
+import { type AppControl, bindCommands, type Command, commands, type Ctx, dispatchKey, followFocus, footerHints, helpEntries, toast } from "./commands.ts"
 import { listRows, TOAST_MS, view } from "./draw/view.ts"
 import { createFixedMotion } from "./motion/fixed.ts"
+import { createFlash } from "./motion/flash.ts"
 import { WAVE_TICK_MS } from "./motion/wave.ts"
-import { initialView, type ViewState } from "./state.ts"
+import { initialView, selectedRow, type ViewState } from "./state.ts"
 
 export interface AppDeps {
   store: Store
@@ -17,6 +18,8 @@ export interface AppDeps {
   args: string[]
   /** The command table after user keybindings; `commands` when absent. */
   commands?: readonly Command[]
+  /** Hands findings to a coding agent: the session server's delegate. p and P are off without it. */
+  delegate?: Ctx["delegate"]
   /** Wall clock, for elapsed times and toasts; tests pin it. */
   now?: () => number
 }
@@ -41,6 +44,8 @@ export function vallowApp(deps: AppDeps): VallowApp {
   let frame: Frame | undefined
   let tick: ReturnType<typeof setTimeout> | undefined
   const fixed = createFixedMotion()
+  const flash = createFlash()
+  let lastFocus = deps.store.get().focus
   const now = deps.now ?? Date.now
   const redraw = () => screen.redraw()
 
@@ -66,6 +71,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
     app,
     args: deps.args,
     commands: deps.commands ?? commands,
+    ...(deps.delegate ? { delegate: deps.delegate } : {}),
   }
 
   const options: AppOptions = {
@@ -75,11 +81,14 @@ export function vallowApp(deps: AppDeps): VallowApp {
         help: helpEntries(ctx),
         footer: footerHints(ctx),
         fixed,
+        flash,
         now: now(),
         redraw,
       })
-      // the wave and the elapsed time move while fallow runs, and stop after
-      if (deps.store.get().run.state === "running" && !tick)
+      // the wave and the elapsed time move while fallow runs or an agent works, and stop after
+      const s = deps.store.get()
+      const moving = s.run.state === "running" || s.delegations.some((d) => !d.outcome)
+      if (moving && !tick)
         tick = setTimeout(() => {
           tick = undefined
           redraw()
@@ -88,14 +97,31 @@ export function vallowApp(deps: AppDeps): VallowApp {
     keys: (key) => dispatchKey(key, ctx).handled,
   }
 
+  // ux's followFocus moves the selection when focus is set from outside (an
+  // agent, `vallow session navigate`); this says so, after it has moved.
+  function announce(findingId: string): void {
+    if (selectedRow(deps.store.get(), current)?.finding.id !== findingId) return
+    flash.trigger(findingId)
+    toast(ctx, "agent moved focus · b back")
+  }
+
   return {
     options,
     ctx,
     attach(s, h) {
       screen = s
       handOff = h
-      const unsubscribe = deps.store.subscribe(redraw)
+      // subscribed first, so the view has moved before announce reads it
+      const unfollow = followFocus(ctx)
+      const unsubscribe = deps.store.subscribe((s) => {
+        if (s.focus !== lastFocus) {
+          lastFocus = s.focus
+          if (s.focus) announce(s.focus)
+        }
+        redraw()
+      })
       return () => {
+        unfollow()
         unsubscribe()
         if (tick) clearTimeout(tick)
         tick = undefined

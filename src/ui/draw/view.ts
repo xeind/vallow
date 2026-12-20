@@ -5,9 +5,11 @@ import { center, type Frame, type Rect, split, text } from "tui"
 import type { Panel, Session } from "../../core/types.ts"
 import { type HelpEntry, type Mode, modeOf } from "../commands.ts"
 import type { FixedMotion } from "../motion/fixed.ts"
+import type { Flash } from "../motion/flash.ts"
 import { PANELS, type Toast, type ViewState } from "../state.ts"
 import { ink } from "../theme/roles.ts"
 import { drawHeader, drawHelp, drawStatus } from "./chrome.ts"
+import { rememberDelegated } from "./delegation.ts"
 import { drawDetail } from "./detail.ts"
 import { drawAreaPanel } from "./list.ts"
 
@@ -28,6 +30,8 @@ export interface ViewContext {
   help: HelpEntry[]
   footer: HelpEntry[]
   fixed: FixedMotion
+  /** The highlight on a row the selection jumped to. */
+  flash: Flash
   /** Wall clock in ms. */
   now: number
   redraw: () => void
@@ -79,8 +83,10 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
     return
   }
   drawHeader(frame, l.header, { session, fixed: c.fixed, now: c.now, watching: v.watching })
-  for (const p of PANELS) drawAreaPanel(frame, l.panels[p], p, { session, view: v })
-  drawDetail(frame, l.detail, { session, view: v, redraw: c.redraw })
-  drawStatus(frame, l.status, { session, hints: c.footer, toast: liveToast(v.toasts, c.now), mode: MODE_BADGE[modeOf(v)] })
+  const flash = c.flash.at(frame)
+  rememberDelegated(session)
+  for (const p of PANELS) drawAreaPanel(frame, l.panels[p], p, { session, view: v, flash, now: c.now })
+  drawDetail(frame, l.detail, { session, view: v, redraw: c.redraw, now: c.now })
+  drawStatus(frame, l.status, { session, hints: c.footer, toast: liveToast(v.toasts, c.now), mode: v.keyPrefix ? `${v.keyPrefix}…` : MODE_BADGE[modeOf(v)] })
   if (v.overlay === "help") drawHelp(frame, c.help)
 }

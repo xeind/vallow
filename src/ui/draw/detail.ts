@@ -1,12 +1,13 @@
 // The Detail panel: what the selected finding is, its numbers, its notes and
 // the code around it.
 import { basename } from "node:path"
-import { type Frame, type Rect, text, widthOf } from "tui"
+import { type Frame, type Rect, text, widthOf, wrap } from "tui"
 import type { Session } from "../../core/types.ts"
-import { selectedRow, type ViewState } from "../state.ts"
-import { areaColor, identity, ink, mix, palette, type Role } from "../theme/roles.ts"
+import { comparedCopies, selectedRow, type ViewState } from "../state.ts"
+import { areaColor, identity, ink, markColor, mix, palette, type Role } from "../theme/roles.ts"
 import { ancestryOf } from "./ancestry.ts"
 import { drawPreview } from "./code.ts"
+import { drawCompare } from "./compare.ts"
 import { fit } from "./list.ts"
 import { cloneNames, show } from "./model.ts"
 import { drawPanel, type Segment } from "./panel.ts"
@@ -31,7 +32,8 @@ function statRole(key: string, v: string): Role {
     case "File":
     case "Clone":
       return "accent"
-    case "Exceeded":
+    case "Severity":
+      return v === "critical" ? "bad" : v === "high" ? "warn" : "text"
     case "Priority":
     case "Effort":
     case "Confidence":
@@ -54,6 +56,17 @@ export interface DetailContext {
   view: ViewState
   /** Asks for a frame when something loaded in the background (ancestry). */
   redraw: () => void
+  /** Wall clock in ms, for the age of notes. */
+  now: number
+}
+
+/** "just now", "5m ago", "3h ago", "2d ago". */
+export function ago(iso: string, now: number): string {
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000)
+  if (!Number.isFinite(s) || s < 60) return "just now"
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86400)}d ago`
 }
 
 export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
@@ -81,7 +94,11 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
 
   // heading: the finding's name on a chip tinted with its area's colour
   let y = box.y
-  text(frame, box.x, y, ` ${fit(s.title, box.columns - 2)} `, ink(frame, { fg: "text", bg: mix(palette.surface, area, 0.28), bold: true }), box)
+  const mark = row.depth === 0 ? c.session.marks.find((m) => m.findingId === row.finding.id) : undefined
+  const markW = mark ? widthOf(mark.label ?? mark.tone) + 3 : 0
+  const hx = text(frame, box.x, y, ` ${fit(s.title, box.columns - 2 - markW)} `, ink(frame, { fg: "text", bg: mix(palette.surface, area, 0.28), bold: true }), box)
+  if (mark)
+    text(frame, hx + 1, y, ` ${mark.label ?? mark.tone} `, ink(frame, { fg: palette.surface as `#${string}`, bg: markColor(mark.tone), bold: true }), box)
   y += 2
 
   // stats on a raised surface, a clean rectangle sized to the widest line;
@@ -96,6 +113,37 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
     text(frame, box.x + 1, y, k, ink(frame, { fg: "dim", bg: "surface" }), line)
     text(frame, box.x + 1 + KEY_W, y, fit(v, valW), ink(frame, { fg: role, bg: "surface", bold: role === "bad" }), line)
     y++
+  }
+
+  // the note thread, newest last; when it does not fit, the oldest go first
+  const notes = c.session.notes.filter(
+    (n) => n.findingId === row.finding.id && (n.author === "user" || c.view.agentNotesShown),
+  )
+  if (notes.length > 0 && y + 7 < end) {
+    y++
+    const blocks = notes.map((n) => ({ n, body: wrap(n.body, Math.max(8, box.columns - 2)) }))
+    const budget = end - y - 5
+    const shown: typeof blocks = []
+    let used = 1
+    for (const b of [...blocks].reverse()) {
+      const h = 1 + b.body.length
+      if (used + h > budget && shown.length > 0) break
+      shown.unshift({ ...b, body: b.body.slice(0, Math.max(1, budget - used - 1)) })
+      used += h
+    }
+    const hidden = notes.length - shown.length
+    text(frame, box.x, y++, `Notes ${notes.length}${hidden > 0 ? ` · ${hidden} earlier` : ""}`, ink(frame, { fg: "dim", bold: true }), box)
+    for (const { n, body } of shown) {
+      const agent = n.author === "agent"
+      const role = agent ? "accent" : "warn"
+      const x = text(frame, box.x, y, agent ? "◆ agent" : "✎ you", ink(frame, { fg: role, bold: true }), box)
+      text(frame, x, y++, `  ${ago(n.createdAt, c.now)}`, ink(frame, { fg: "dim" }), box)
+      for (const line of body) {
+        if (y >= end - 4) break
+        text(frame, box.x, y, "│ ", ink(frame, { fg: role }), box)
+        text(frame, box.x + 2, y++, line, ink(frame, { fg: "text" }), box)
+      }
+    }
   }
 
   // a clone location says what it sits inside: Go v1's ancestry rows, as one breadcrumb
@@ -114,19 +162,19 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
     y++
   }
 
-  const notes = c.session.notes.filter((n) => n.findingId === row.finding.id)
-  if (notes.length > 0 && y + 6 < end) {
-    y++
-    for (const n of notes.slice(0, 3)) {
-      const agent = n.author === "agent"
-      const x = text(frame, box.x, y, agent ? "◆ agent  " : "✎ you  ", ink(frame, { fg: agent ? "accent" : "warn" }), box)
-      text(frame, x, y, n.body.split("\n")[0] ?? "", ink(frame, { fg: "text" }), box)
-      y++
-    }
-  }
-
   y++
   if (y >= end) return
+  const copies = comparedCopies(c.session, c.view)
+  if (copies) {
+    const tone = (identity[s.ident % identity.length] ?? palette.dim) as `#${string}`
+    drawCompare(frame, { x: inner.x, y, columns: inner.columns, rows: end - y }, {
+      root: c.session.root,
+      copies,
+      offset: c.view.previewScroll,
+      tone,
+    })
+    return
+  }
   // a complex function's bar runs the length of the function
   const f = row.finding
   const span = f.type === "complexity" && f.lineCount > 0 ? { ...at, endLine: at.line + f.lineCount - 1 } : at

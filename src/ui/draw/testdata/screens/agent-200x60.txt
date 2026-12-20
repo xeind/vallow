@@ -1,0 +1,60 @@
+ ◆ vallow  src/ui/draw/testdata/project                                                                                                                             ✓ 8 findings · 41 ms   fallow 3.3.0
+╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ src/components/blog/PullQuoteCard.tsx:51 ───────────────────────────────────────────────────────────────────────────╮
+│  test only dependencies 1                                                    ││  dup:0a94ada5                                                                                                        │
+│ 1   @astrojs/mdx                                                package.json ││                                                                                                                      │
+│                                                                              ││  Lines       47                                                                                                      │
+│                                                                              ││  Tokens      108                                                                                                     │
+│                                                                              ││  Loc 1       src/components/blog/PullQuoteCard.tsx:51–94                                                             │
+│                                                                              ││  Loc 2       src/components/hero/HeroSection.tsx:46–92                                                               │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││ Notes 1                                                                                                              │
+│                                                                              ││ ◆ agent  5m ago                                                                                                      │
+│                                                                              ││ │ Both cards build the same quote block; extract a <Quote> component.                                                │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││ cannot read src/components/blog/PullQuoteCard.tsx                                                                    │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯│                                                                                                                      │
+╭─ 2 Dupes  2 ─────────────────────────────────────────────────────────────────╮│                                                                                                                      │
+│  Clones 2                                                                    ││                                                                                                                      │
+│▌1   ▸ dup:0a94ada5                                         ◆1  ×2 · 47 lines ││                                                                                                                      │
+│▌2   ▸ span                                             check   ×2 · 24 lines ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+╰───────────────────────────────────────────────────────────────────── 1 of 2 ─╯│                                                                                                                      │
+╭─ 3 Health  5 ────────────────────────────────────────────────────────────────╮│                                                                                                                      │
+│  Complex Functions 2  Hotspots 2  Refactor Targets 1                         ││                                                                                                                      │
+│ 1 ● updateEntry                                          public/edge-glow.js ││                                                                                                                      │
+│ 2 ● ProjectGrid                                   …/sections/ProjectGrid.tsx ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+│                                                                              ││                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────── PullQuoteCard.tsx ─╯
+  ↵  open   ␣  expand   a  actions   /  filter   r  refresh   ?  help   q  quit

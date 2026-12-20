@@ -2,7 +2,7 @@
 // hex, so a second theme only has to fill the same table (Hunk's method).
 // The palette is nightingale.nvim's, as Go v1 used it (internal/ui/theme.go).
 import type { Frame } from "tui"
-import type { Panel } from "../../core/types.ts"
+import type { MarkTone, Panel } from "../../core/types.ts"
 
 export interface Palette {
   accent: string // focus, headers, the hit line
@@ -67,6 +67,7 @@ export interface Ink {
   bold?: boolean
   italic?: boolean
   underline?: boolean
+  strikethrough?: boolean
 }
 
 const hex = (c: Ink["fg"]): `#${string}` | undefined =>
@@ -82,6 +83,7 @@ export function ink(frame: Frame, i: Ink): number {
     ...(i.bold ? { bold: true } : {}),
     ...(i.italic ? { italic: true } : {}),
     ...(i.underline ? { underline: true } : {}),
+    ...(i.strikethrough ? { strikethrough: true } : {}),
   })
 }
 
@@ -90,6 +92,12 @@ export type Severity = 0 | 1 | 2
 
 export function severityColor(s: Severity): Role {
   return s === 2 ? "bad" : s === 1 ? "warn" : "dim"
+}
+
+/** The colour of an agent's mark, by its tone. */
+export function markColor(tone: MarkTone): `#${string}` {
+  const role: Role = tone === "info" ? "accent" : tone === "warning" ? "warn" : tone === "error" ? "bad" : "dim"
+  return palette[role] as `#${string}`
 }
 
 /** Linear blend of two #rrggbb colours, t from 0 (a) to 1 (b). */

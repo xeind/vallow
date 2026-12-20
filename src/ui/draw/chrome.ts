@@ -6,6 +6,7 @@ import type { Session } from "../../core/types.ts"
 import { ink, mix, palette } from "../theme/roles.ts"
 import { type FixedMotion, fixedAt } from "../motion/fixed.ts"
 import { waveCells } from "../motion/wave.ts"
+import { fit } from "./list.ts"
 import { drawPanel } from "./panel.ts"
 import type { HelpEntry } from "../commands.ts"
 import type { Toast } from "../state.ts"
@@ -30,11 +31,11 @@ export interface HeaderContext {
 /** One row: the project on the left, the run on the right. */
 export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
   const s = c.session
-  let x = text(frame, r.x + 1, r.y, "◆ vallow", ink(frame, { fg: "accent", bold: true }), r)
-  x = text(frame, x + 2, r.y, truncate(tilde(s.root), Math.max(8, Math.floor(r.columns / 2) - x)), ink(frame, { fg: "dim" }), r)
+  const x = text(frame, r.x + 1, r.y, "◆ vallow", ink(frame, { fg: "accent", bold: true }), r)
 
-  // the right side is laid out from the right edge, piece by piece
-  const pieces: { text: string; style: number }[] = []
+  // the right side is laid out from the right edge, piece by piece; a piece
+  // with a drop rank goes when the row is short, the highest rank first
+  const pieces: { text: string; style: number; drop?: number }[] = []
   if (c.watching) pieces.push({ text: "◉ watching   ", style: ink(frame, { fg: "accent" }) })
   const run = s.run
   if (run.state === "running") {
@@ -44,6 +45,18 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
     pieces.push({ text: ` running fallow ${seconds(elapsed)}`, style: ink(frame, { fg: "dim" }) })
   } else if (run.state === "failed") {
     pieces.push({ text: "✗ fallow failed", style: ink(frame, { fg: "bad", bold: true }) })
+  }
+  const audit = s.result?.audit
+  if (audit) {
+    // a branch review: what the branch did against its base, coloured by fallow's verdict
+    if (run.state === "running") pieces.push({ text: "   ", style: 0 })
+    const [mark, role] = audit.verdict === "fail" ? ["✗", "bad" as const] : audit.verdict === "warn" ? ["!", "warn" as const] : ["✓", "good" as const]
+    const n = audit.introduced.length
+    pieces.push({ text: `vs ${audit.base || "merge base"} · `, style: ink(frame, { fg: "dim" }) })
+    pieces.push({ text: `${mark} ${audit.verdict}`, style: ink(frame, { fg: role, bold: true }) })
+    pieces.push({ text: " · ", style: ink(frame, { fg: "dim" }) })
+    pieces.push({ text: `${n} introduced`, style: ink(frame, { fg: n > 0 ? role : "dim", bold: n > 0 }) })
+    pieces.push({ text: ` · ${audit.changedFiles} file${audit.changedFiles === 1 ? "" : "s"}`, style: ink(frame, { fg: "dim" }), drop: 1 })
   } else if (run.state === "done" && s.result) {
     const n = s.result.findings.length
     pieces.push({ text: "✓", style: ink(frame, { fg: "good" }) })
@@ -58,13 +71,17 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
     pieces.push({ text: "   ", style: 0 })
     pieces.push({ text: ` ▲ ${f.shown} fixed `, style: ink(frame, { fg, bg, bold: true }) })
   }
-  const w0 = pieces.reduce((n, p) => n + widthOf(p.text), 0)
-  const version = `   fallow ${s.result?.engineVersion ?? ""}`
-  // the version is the first thing to go when the row is short
-  if (s.result?.engineVersion && x + 2 + w0 + widthOf(version) < r.x + r.columns)
-    pieces.push({ text: version, style: ink(frame, { fg: "faint" }) })
+  if (s.result?.engineVersion) pieces.push({ text: `   fallow ${s.result.engineVersion}`, style: ink(frame, { fg: "faint" }), drop: 2 })
 
-  const w = pieces.reduce((n, p) => n + widthOf(p.text), 0)
+  // the project path keeps at least PATH_MIN columns
+  const PATH_MIN = 12
+  const width = () => pieces.reduce((n, p) => n + widthOf(p.text), 0)
+  for (let rank = 2; rank >= 1 && x + 2 + PATH_MIN + 2 + width() > r.x + r.columns - 1; rank--) {
+    for (let i = pieces.length - 1; i >= 0; i--) if (pieces[i]?.drop === rank) pieces.splice(i, 1)
+  }
+  const w = width()
+  const pathW = r.x + r.columns - 1 - w - 2 - (x + 2)
+  if (pathW > 0) text(frame, x + 2, r.y, fit(tilde(s.root), pathW), ink(frame, { fg: "dim" }), r)
   let rx = Math.max(x + 2, r.x + r.columns - 1 - w)
   for (const p of pieces) rx = text(frame, rx, r.y, p.text, p.style, r)
 }

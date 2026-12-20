@@ -7,9 +7,11 @@ import { test } from "node:test"
 import { createTestApp } from "tui"
 import { createStore, type Store } from "../../core/store.ts"
 import type { Engine, FlagFinding, RunResult } from "../../core/types.ts"
+import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
 import { vallowApp } from "../app.ts"
 import { nightingale } from "../theme/roles.ts"
+import { wordChanges } from "./compare.ts"
 import { show } from "./model.ts"
 
 const here = new URL(".", import.meta.url).pathname
@@ -20,13 +22,14 @@ const T0 = 1_000_000
 
 const idle: Engine = { name: "fallow", run: () => new Promise(() => {}) }
 
-function setup(columns: number, rows: number, result: RunResult | null = report()) {
-  const store: Store = createStore(ROOT, "fallow")
+function setup(columns: number, rows: number, result: RunResult | null = report(), root = ROOT) {
+  const store: Store = createStore(root, "fallow")
   if (result) {
     store.dispatch({ type: "run-started", at: T0 })
     store.dispatch({ type: "run-finished", at: T0 + 41, result })
   }
-  const v = vallowApp({ store, engine: idle, args: [], now: () => T0 + 1000 })
+  const clock = { ms: T0 + 1000 }
+  const v = vallowApp({ store, engine: idle, args: [], now: () => clock.ms })
   const t = createTestApp({ ...v.options, columns, rows })
   v.attach({ redraw: () => t.frame.redraw(), stop: () => {} }, async (fn) => fn())
   t.settle()
@@ -38,7 +41,7 @@ function setup(columns: number, rows: number, result: RunResult | null = report(
       t.settle()
     }
   }
-  return { store, t, press }
+  return { store, t, press, clock }
 }
 
 function matchesScreen(name: string, screen: string[]): void {
@@ -130,4 +133,127 @@ test("a stale flag reads as its name and age", () => {
   assert.equal(s.title, "NEW_CHECKOUT")
   assert.equal(s.note, "412d")
   assert.deepEqual(s.stats.find(([k]) => k === "Reasons"), ["Reasons", "single read site"])
+})
+
+const CLONE = "06b08d85" // dup:0a94ada5 in combined-v3.json, the biggest clone
+
+test("an agent's focus jumps the selection, flashes the row and says how to go back", async () => {
+  const { store, t } = setup(80, 24)
+  store.dispatch({ type: "focus", findingId: CLONE })
+  await new Promise((r) => setImmediate(r))
+  t.settle()
+  const s = t.screen().join("\n")
+  assert.ok(s.includes("agent moved focus · b back"), "toast")
+  // the list row, not the Detail heading that shows the same name
+  assert.ok(t.find("├─ ") && t.find("└─ "), "the jump unfolds the clone")
+  const row = t.find("▌1   ▾ dup:0a94ada5")
+  assert.ok(row, "the clone row is selected in the focused Dupes panel")
+  const lit = t.cell(row.x + 7, row.y).bg
+  t.advance(2000)
+  assert.notEqual(t.cell(row.x + 7, row.y).bg, lit, "the highlight fades")
+  assert.equal(t.cell(row.x + 7, row.y).bg, nightingale.selection.toLowerCase())
+})
+
+test("200×60: notes badge the row, the thread sits under the stats, a mark tints its row", async () => {
+  const { store, t, press } = setup(200, 60)
+  store.dispatch({
+    type: "note-added",
+    note: { id: "n1", author: "agent", findingId: CLONE, body: "Both cards build the same quote block; extract a <Quote> component.", createdAt: new Date(T0 + 1000 - 5 * 60_000).toISOString() },
+  })
+  store.dispatch({ type: "mark-added", mark: { id: "m1", findingId: "47133868", tone: "warning", label: "check", createdAt: "" } })
+  await press("2")
+  matchesScreen("agent-200x60", t.screen())
+  const s = t.screen().join("\n")
+  for (const want of ["◆1", "Notes 1", "◆ agent  5m ago", "│ Both cards build", " check "]) assert.ok(s.includes(want), `missing ${want}`)
+  // the marked clone (span, not selected) rests on a warning tint
+  const span = t.find("span")
+  assert.ok(span)
+  assert.notEqual(t.cell(span.x, span.y).bg, "default")
+  await press("n")
+  assert.ok(!t.screen().join("\n").includes("◆1"), "n hides agent notes and their badge")
+})
+
+test("complexity takes its colour from fallow's severity, not from the thresholds it passed", () => {
+  const r = parseReport(readFileSync(`${here}../../engines/testdata/health-3.33.1.json`, "utf8"))
+  const sev = Object.fromEntries(
+    r.findings.flatMap((f) => (f.type === "complexity" ? [[f.symbol, show({ finding: f, at: f.at, depth: 0 }, new Map()).severity]] : [])),
+  )
+  // classify is critical; the three formatters pass "crap" but fallow rates them high
+  assert.deepEqual(sev, { classify: 2, formatReportOne: 1, formatReportThree: 1, formatReportTwo: 1 })
+})
+
+// a copy of vallow.nvim's tests/fixture-health sources, which the audit report describes
+const HEALTH = "src/ui/draw/testdata/health"
+
+test("200×60 branch review: the header gives the verdict, introduced findings carry a +", () => {
+  const audit = parseAudit(readFileSync(`${here}../../engines/testdata/audit-3.33.1.json`, "utf8"))
+  const { t } = setup(200, 60, audit, HEALTH)
+  matchesScreen("audit-200x60", t.screen())
+  assert.match(t.screen()[0] ?? "", /vs b9ebb20~1 · ✗ fail · 7 introduced · 49 files/)
+  const fail = t.find("✗ fail")
+  assert.ok(fail)
+  assert.equal(t.cell(fail.x, fail.y).fg, nightingale.bad.toLowerCase())
+  assert.ok(t.find("+● classify"), "an introduced complex function")
+})
+
+test("in a branch review, findings the branch inherited draw dim once i shows them", async () => {
+  const base = report()
+  const added = base.findings.find((f) => f.type === "complexity")?.id ?? ""
+  const { t, press } = setup(80, 24, { ...base, audit: { base: "main", verdict: "warn", changedFiles: 3, introduced: [added] } })
+  assert.match(t.screen()[0] ?? "", /vs main · ! warn · 1 introduced · 3 files/)
+  assert.ok(t.find("nothing introduced here"), "Dead Code says why it is empty")
+  await press("i")
+  const kept = t.find("ProjectGrid")
+  const mine = t.find("+● updateEntry")
+  assert.ok(kept && mine)
+  assert.equal(t.cell(kept.x, kept.y).fg, nightingale.dim.toLowerCase())
+  assert.notEqual(t.cell(mine.x + 2, mine.y).fg, nightingale.dim.toLowerCase())
+})
+
+test("a finding handed to pi shows a wave, then settles to ✓ and fades, or stays with ✗", () => {
+  const before = report()
+  const dead = before.findings[0]
+  const hot = before.findings.find((f) => f.type === "complexity")
+  assert.ok(dead && hot)
+  const { store, t, clock } = setup(100, 24)
+  store.dispatch({
+    type: "delegated",
+    delegation: { id: "d-1", findingIds: [dead.id, hot.id], agent: "pi", pane: null, startedAt: T0 + 1000 - 65_000 },
+  })
+  t.settle()
+  assert.match(t.screen().join("\n"), /[⠀-⣿]{3} pi/, "a wave beside the agent while it works")
+
+  // the agent's `vallow session rerun --delegation d-1`: a run, then the settle
+  store.dispatch({ type: "run-started", at: T0 + 900 })
+  store.dispatch({ type: "run-finished", at: T0 + 1000, result: { ...before, findings: before.findings.slice(1) } })
+  store.dispatch({ type: "delegation-settled", id: "d-1", at: T0 + 1000 })
+  t.settle()
+  const s = t.screen().join("\n")
+  assert.ok(s.includes("✓ @astrojs/mdx"), "the fixed finding leaves a ghost row")
+  assert.ok(s.includes("fixed by pi · 1m 05s"))
+  assert.ok(s.includes("✗ pi"), "the finding pi did not fix says so")
+  clock.ms += 3000
+  t.advance(3000)
+  assert.ok(!t.screen().join("\n").includes("fixed by pi"), "the ghost fades out")
+})
+
+test("200×60: c compares two copies of a clone, the differing word picked out", async () => {
+  const audit = parseAudit(readFileSync(`${here}../../engines/testdata/audit-3.33.1.json`, "utf8"))
+  const { t, press } = setup(200, 60, audit, HEALTH)
+  await press("2", "c", ".")
+  matchesScreen("compare-200x60", t.screen())
+  assert.ok(t.find("clone-one.ts:1 ↔ clone-two.ts:1 · 1 line differs"))
+  // the name is the one word that differs, on the stronger tint and bold
+  const one = t.find("formatReportOne")
+  const two = t.find("formatReportTwo")
+  assert.ok(one && two)
+  assert.ok(t.cell(one.x, one.y).bold && t.cell(two.x, two.y).bold)
+  const fn = t.find("1 export function")
+  assert.ok(fn)
+  assert.equal(t.cell(fn.x + 2, fn.y).bold, false, "the words that match stay plain")
+})
+
+test("wordChanges marks only the words that differ", () => {
+  const w = wordChanges("export function formatReportOne(rows)", "export function formatReportTwo(rows)")
+  assert.deepEqual(w, { left: [[16, 31]], right: [[16, 31]] })
 })
