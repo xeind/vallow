@@ -22,6 +22,12 @@ Read first: docs/v2/ux/look.md (design, measurements, status), /Users/xein/dev/v
 `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --screenshot=… file://…`.
 Close the pane with `rex block close <id>`.
 
+## Wave 3 comment parts (2026-12-21)
+- `noteUser` role (roles.ts, nightingale #d27e99, derive.ts pickNoteUser/noteScore/NOTE_RULES), `signOn` for
+  badges on the selected row, `hueDistance`/`chroma`/`turnHue` in contrast.ts. Design: look.md "Comment parts".
+- Probe tests now drive mock timers (core measured 5 fails in 15 on the real-timer test); 30/30 under load.
+- Asked ui in REQUESTS.md to draw with them; look waits on that to see them in real draw/.
+
 ## Next 3 steps
 1. When ui lands paintGround + currentSyntax + badges + probe wiring: run Vallow in a Rex pane with
    nord, github-light, ayu-light and terminal; capture; fix any role that reads badly in real draw/.

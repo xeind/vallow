@@ -23,4 +23,5 @@ export const nightingale: Palette = {
   areaDead: "#f5a284",
   areaDupes: "#a584c0",
   areaHealth: "#89c471",
+  noteUser: "#d27e99", // new in v2: kanagawa's sakura pink, apart from accent and every status
 }

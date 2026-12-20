@@ -2,7 +2,7 @@
 // derived theme can be judged by eye before ui wires themes into draw/.
 // Usage: node scratch/look/preview_theme.ts nord github-light terminal
 import { loadTheme } from "../../src/ui/theme/catalog.ts"
-import { onColor, setTheme, palette, identity, currentTheme } from "../../src/ui/theme/roles.ts"
+import { onColor, setTheme, signOn, palette, identity, currentTheme } from "../../src/ui/theme/roles.ts"
 import { probeAtStart } from "../../src/ui/theme/terminal.ts"
 import { ratio, distance, type Hex } from "../../src/ui/theme/contrast.ts"
 
@@ -49,6 +49,15 @@ function draw(): void {
     const fg = sel ? p.onSelection : p.text
     const parts = [seg(sel ? " ▌" : "  ", p.accent, bg), seg(name.padEnd(16), fg, bg, sel), seg(path.padEnd(30), sel ? p.onSelection : p.dim, bg), seg(kind.padEnd(8), p.faint, bg)]
     let u = 2 + 16 + 30 + 8
+    // the comment badges as signOn draws them on this row's ground
+    for (const [glyph, c] of [
+      ["✎2", p.noteUser],
+      ["◆1", p.accent],
+    ] as const) {
+      const s = signOn(c, bg ?? p.background)
+      parts.push(seg(` ${glyph} `, s.fg, s.bg ?? bg, true))
+      u += 4
+    }
     if (badge) {
       parts.push(seg(" critical ", onColor(p.bad), p.bad, true))
       u += 10
@@ -60,6 +69,18 @@ function draw(): void {
     ["Cyclomatic", "24"],
   ]
   for (const [k, v] of stats) out.push(line([seg("  "), seg(k.padEnd(14), p.dim, p.surface), seg(v.padEnd(10), p.text, p.surface)], 26))
+  // a thread: the user's comment, the agent's reply, then a resolved thread drawn dim with ✓
+  out.push(line([seg("  ✎ you", p.noteUser, undefined, true), seg("  2m ago", p.dim)], 15))
+  out.push(line([seg("  │ ", p.noteUser), seg("why is this still exported?", p.text)], 31))
+  out.push(line([seg("    ◆ agy", p.accent, undefined, true), seg("  just now", p.dim)], 19))
+  out.push(line([seg("    │ ", p.accent), seg("nothing imports it; removed in b.ts", p.text)], 41))
+  out.push(line([seg("  ✓ ", p.good), seg("✎ you  resolved · drop the old parser", p.dim)], 42))
+  // the composer: a raised field framed in the user's colour, caret in accent
+  const draft = " use the shared formatter here"
+  out.push(line([seg("  ╭─ comment on useA ", p.noteUser), seg("ctrl+s save · esc keep draft", p.dim)], 48))
+  out.push(line([seg("  │", p.noteUser), seg(draft, p.text, p.surface), seg("▏", p.accent, p.surface), seg(" ".repeat(24), undefined, p.surface)], 3 + draft.length + 25))
+  out.push(line([seg("  │", p.noteUser), seg(" second line".padEnd(draft.length + 25), p.dim, p.surface)], 3 + draft.length + 25))
+  out.push(line([seg("  status: ", p.dim), seg("✎ 3 open", p.noteUser, undefined, true)], 18))
   out.push(line([seg("  "), seg(" ok ", onColor(p.good), p.good, true), seg(" "), seg(" warn ", onColor(p.warn), p.warn, true), seg(" "), seg(" bad ", onColor(p.bad), p.bad, true), seg("  ▲ 2 fixed", p.good), seg("  ⚠ 1 warning", p.warn), seg("  ✗ failed", p.bad)], 2 + 4 + 1 + 6 + 1 + 5 + 11 + 13 + 10))
   out.push(line([seg("─".repeat(W), p.faint)], W))
   const comment = "// keep in sync with v1"

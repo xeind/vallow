@@ -5,9 +5,9 @@ import { EventEmitter } from "node:events"
 import { after, test } from "node:test"
 import { themeNames as shikiNames } from "@shikijs/themes"
 import { loadTheme, themeKind, themeNames } from "./catalog.ts"
-import { distance, type Hex, mixHex, ratio } from "./contrast.ts"
-import { AREA_DISTANCE, fromTerminal, MIN_DISTANCE, type TerminalColors } from "./derive.ts"
-import { currentTheme, identity, nightingaleTheme, onColor, palette, type Palette, setTheme, type Theme, themeVersion } from "./roles.ts"
+import { distance, type Hex, hueDistance, mixHex, ratio } from "./contrast.ts"
+import { AREA_DISTANCE, fromTerminal, MIN_DISTANCE, noteScore, type TerminalColors } from "./derive.ts"
+import { currentTheme, identity, nightingaleTheme, onColor, palette, type Palette, setTheme, signOn, type Theme, themeVersion } from "./roles.ts"
 import { isCommentRule } from "./syntax.ts"
 import { createPaletteWatcher, parseReply, PALETTE_QUERY, type ProbeIO, probeAtStart } from "./terminal.ts"
 
@@ -38,17 +38,27 @@ function violations(t: Theme): string[] {
     need(role, p[role], bg, 4.5)
     need(`${role} on surface`, p[role], p.surface, 4.5)
   }
-  for (const role of ["accent", "good", "warn", "bad", "keyword", "string", "func", "tag", "constant", "areaDead", "areaDupes", "areaHealth"] as const) {
+  for (const role of ["accent", "good", "warn", "bad", "keyword", "string", "func", "tag", "constant", "areaDead", "areaDupes", "areaHealth", "noteUser"] as const) {
     need(role, p[role], bg, 4.5)
   }
+  need("noteUser on surface", p.noteUser, p.surface, 3)
+  // a user comment must not read as the agent's (accent) or as a status
+  // NOTE_RULES aim for 1; Rex's own palette has no hue closer than 0.83 (its magenta), so the floor is 0.8
+  const note = noteScore(p.noteUser, p.accent, [p.good, p.warn, p.bad])
+  if (note < 0.8) out.push(`noteUser scores ${note.toFixed(2)} against accent and statuses`)
   need("comment", p.comment, bg, 3)
   need("faint", p.faint, bg, 1.35)
   need("surface", p.surface, bg, 1.12)
   need("selection", p.selection, bg, 1.3)
   need("onSelection", p.onSelection, p.selection, 4.5)
   setTheme(t)
-  for (const role of ["accent", "good", "warn", "bad", "dim", "areaDead", "areaDupes", "areaHealth"] as const) {
+  for (const role of ["accent", "good", "warn", "bad", "dim", "areaDead", "areaDupes", "areaHealth", "noteUser"] as const) {
     need(`onColor(${role})`, onColor(p[role]), p[role], 4.5)
+  }
+  // badges on the selected row: 3 when drawn plain, 4.5 for the text when signOn fills them (Hunk's sign rule)
+  for (const role of ["accent", "good", "warn", "bad", "noteUser"] as const) {
+    const s = signOn(p[role], p.selection)
+    need(`signOn(${role}) on selection`, s.fg, s.bg ?? p.selection, s.bg ? 4.5 : 3)
   }
   // nightingale keeps Go v1's clone colours: its func and tag are 0.046 apart
   if (t !== nightingaleTheme) {
@@ -92,6 +102,11 @@ test("every Shiki theme meets the contrast rules and paints its ground", async (
     for (const v of violations(t)) failed.push(`${name}: ${v}`)
   }
   assert.deepEqual(failed, [])
+})
+
+test("github-light's ✎ is not a second blue beside the agent's ◆", async () => {
+  const p = (await loadTheme("github-light"))?.palette as Record<keyof Palette, Hex>
+  assert.ok(hueDistance(p.noteUser, p.accent) >= AREA_DISTANCE, `${p.noteUser} ${p.accent}`)
 })
 
 test("nord's three panels get three hues, not two blues", async () => {
@@ -179,24 +194,41 @@ function fakeTerminal() {
   }
 }
 
-test("a probe that times out mid-reply reads that reply to its end, so tui never gets its tail as keys", async () => {
-  const t = fakeTerminal()
-  const done = probeAtStart(t.io, 10)
-  t.send("\x1b]4;0;rgb:1d1d/1f1f/2121\x1b\\\x1b]4;1;rgb:cc")
-  await new Promise((r) => setTimeout(r, 20))
-  assert.ok(t.listening(), "still reading the unfinished reply after the timeout")
-  t.send("cc/6666/6666\x1b\\")
+// Both probe tests drive a mocked clock: with real timers, the check after the timeout raced the grace timer under load.
+test("a probe that times out mid-reply reads that reply to its end, so tui never gets its tail as keys", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setTimeout"] })
+  const term = fakeTerminal()
+  const done = probeAtStart(term.io, 10)
+  term.send("\x1b]4;0;rgb:1d1d/1f1f/2121\x1b\\\x1b]4;1;rgb:cc")
+  ctx.mock.timers.tick(15) // past the timeout, inside the grace
+  assert.ok(term.listening(), "still reading the unfinished reply after the timeout")
+  term.send("cc/6666/6666\x1b\\")
   const colors = await done
-  assert.equal(t.listening(), false)
+  assert.equal(term.listening(), false)
   assert.equal(colors?.ansi[1], "#cc6666")
 })
 
-test("a probe that times out between replies stops at once", async () => {
-  const t = fakeTerminal()
-  const done = probeAtStart(t.io, 10)
-  t.send("\x1b]4;0;rgb:1d1d/1f1f/2121\x1b\\")
+test("a probe that times out mid-reply gives up when the reply never ends", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setTimeout"] })
+  const term = fakeTerminal()
+  const done = probeAtStart(term.io, 10)
+  term.send("\x1b]4;1;rgb:cc")
+  ctx.mock.timers.tick(15)
+  assert.ok(term.listening())
+  ctx.mock.timers.tick(10) // the grace ends
+  await done
+  assert.equal(term.listening(), false)
+})
+
+test("a probe that times out between replies stops at once", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["setTimeout"] })
+  const term = fakeTerminal()
+  const done = probeAtStart(term.io, 10)
+  term.send("\x1b]4;0;rgb:1d1d/1f1f/2121\x1b\\")
+  assert.ok(term.listening())
+  ctx.mock.timers.tick(10)
+  assert.equal(term.listening(), false)
   assert.equal((await done)?.ansi[0], "#1d1f21")
-  assert.equal(t.listening(), false)
 })
 
 test("the watcher applies a changed palette while the terminal theme is on", async () => {

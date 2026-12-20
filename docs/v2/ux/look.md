@@ -55,6 +55,7 @@ changes only where this note says.
 | `keyword` `string` `func` `tag` `constant` | syntax scale; also the clone identity colours, drawn as row text | ≥ 4.5 on background |
 | `comment` | code comments | ≥ 3 on background |
 | `areaDead` `areaDupes` `areaHealth` | panel identity: borders and tab titles | ≥ 4.5 on background; derived themes: the three and `bad` pairwise ≥ 0.06 apart in OKLab |
+| `noteUser` | **new (wave 3).** the user's comments: `✎N`, "✎ you", the thread bar, the composer frame, "✎ 3 open" | ≥ 4.5 on background, ≥ 3 on surface; `noteScore` ≥ 0.8 (see "Comment parts") |
 
 A theme also carries:
 
@@ -122,6 +123,46 @@ themes whose text sits at 5.1–5.3:1 have no room and keep `dim` = `text`:
 solarized-dark, solarized-light, everforest-light, material-theme-lighter.
 The test fails a theme whose `dim` outshines `text`, or equals it while a
 5 % fade would still pass 4.5.
+
+### Comment parts (wave 3)
+
+The comment loop (`briefs/wave3-comments.md`) needs one new role. Every
+other part reuses a role that already means the same thing:
+
+| Part | Roles |
+| --- | --- |
+| `✎N` badge, "✎ you", the user's thread bar, "✎ 3 open" | `noteUser` |
+| `◆N` badge, "◆ agy", the agent's thread bar | `accent` (as today) |
+| composer | ground `surface`, frame and title `noteUser`, text `text`, caret `accent`, hint and empty lines `dim` |
+| resolved thread | `✓` in `good`, the whole thread in `dim` (author marks too) |
+| any badge on the selected row | `signOn(colour, palette.selection)` |
+
+User notes drew in `warn` until now, so a comment read as a warning.
+`noteUser` is picked per theme from keyword, tag, constant, string, func,
+then nightingale's pink, then the accent turned round the hue circle: the
+first whose `noteScore` reaches 1. `NOTE_RULES` (derive.ts): hue ≥ 0.08
+from the accent, because ✒ and ◆ sit side by side and github-light's navy
+read as its blue by lightness alone; ≥ 0.1 from each status in OKLab, and
+≥ 0.03 in hue, because gruvbox's yellow was 0.11 from its warn but one
+hue. `hueDistance` is the chord between hues at the smaller chroma, so
+lightness and chroma do not count; against a grey (chroma < 0.03, as
+min-light's accent) only `distance` counts. Nightingale's value is
+`#d27e99`, kanagawa's sakura pink (6.17:1 on its ground).
+
+Measured over the 67 themes and Rex's palette: 66 reach 1. Rex's
+`terminal` theme scores 0.83 with its magenta `#b294bb` beside the blue
+accent, the best its ANSI colours allow; the test floor is 0.8.
+
+Selected rows: badges in plain colour fall under 3:1 on the selection in
+13 of 67 themes, `◆` included (nord's accent is 1.00:1 on its cyan
+selection; `scratch/look/measure_badges.ts`). `signOn(c, ground)` gives the
+colour when it keeps 3:1, else a filled chip, `onColor(c)` on `c`. The test
+checks it for accent, good, warn, bad and noteUser on every selection.
+
+Seen on screen with `scratch/look/preview_theme.ts` (now with badges, a
+thread, a resolved thread, the composer and the status count) for
+nightingale, nord, rose-pine-dawn, monokai, github-light,
+gruvbox-dark-medium, min-light and `terminal`.
 
 ## From a Shiki theme to roles
 
@@ -326,7 +367,7 @@ when `COLORTERM` is not `truecolor`.
 
 ## Status, 2026-12-20
 
-- Checks 1–4: pass (`node --test src/ui/theme/themes.test.ts`, 10 tests).
+- Checks 1–4: pass (`node --test src/ui/theme/themes.test.ts`, 14 tests).
   The whole suite on HEAD with these files laid over it: tsc clean,
   0 failures.
 - Check 5: passes today; waits on core adding it to verify.

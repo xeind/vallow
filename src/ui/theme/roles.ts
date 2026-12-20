@@ -32,6 +32,8 @@ export interface Palette {
   areaDead: string
   areaDupes: string
   areaHealth: string
+  /** The user's own comments: ✎N, "✎ you", the composer frame, "✎ 3 open". Agent notes keep `accent`. */
+  noteUser: string
 }
 
 export interface Theme {
@@ -129,6 +131,11 @@ export function onColor(c: string): Hex {
   const bg = palette.background as Hex
   const fg = palette.text as Hex
   return ratio(bg, c as Hex) >= ratio(fg, c as Hex) ? bg : fg
+}
+
+/** A badge or sign on `ground`: plain while it keeps 3:1, else a filled chip (look.md, "Comment parts"). */
+export function signOn(c: string, ground: string): { fg: Hex; bg?: Hex } {
+  return ratio(c as Hex, ground as Hex) >= 3 ? { fg: c as Hex } : { fg: onColor(c), bg: c as Hex }
 }
 
 /** 2 = bad, 1 = warn, 0 = no signal. Same buckets as Go v1's severityRank. */
