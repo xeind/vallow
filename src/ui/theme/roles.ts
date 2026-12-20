@@ -1,10 +1,16 @@
 // Semantic colour roles. Views ask for a role ("dim", "area.dupes"), never a
-// hex, so a second theme only has to fill the same table (Hunk's method).
-// The palette is nightingale.nvim's, as Go v1 used it (internal/ui/theme.go).
-import type { Frame } from "tui"
+// hex, so every theme fills the same table (Hunk's method). Design and
+// contrast rules: docs/v2/ux/look.md.
+import { type Frame, paint } from "tui"
 import type { MarkTone, Panel } from "../../core/types.ts"
+import { type Hex, mixHex, ratio } from "./contrast.ts"
+import { nightingale } from "./nightingale.ts"
+import { type SyntaxTheme, syntaxTheme } from "./syntax.ts"
+
+export { nightingale }
 
 export interface Palette {
+  background: string // the ground; painted only when the theme's ground is "paint"
   accent: string // focus, headers, the hit line
   selection: string // selected row in the focused panel
   onSelection: string
@@ -28,38 +34,68 @@ export interface Palette {
   areaHealth: string
 }
 
-export const nightingale: Palette = {
-  accent: "#85a8da",
-  selection: "#283c57",
-  onSelection: "#DCD7BA",
-  text: "#DCD7BA",
-  dim: "#909398",
-  faint: "#363636",
-  surface: "#2a2a2a",
-  good: "#89c471",
-  warn: "#FF9E3B",
-  bad: "#e14c4c",
-  keyword: "#a584c0",
-  string: "#98BB6C",
-  func: "#85a8da",
-  tag: "#769acc",
-  constant: "#f5a284",
-  comment: "#727169",
-  areaDead: "#f5a284",
-  areaDupes: "#a584c0",
-  areaHealth: "#89c471",
+export interface Theme {
+  name: string
+  kind: "dark" | "light"
+  /** "paint" fills every cell with `background`; "terminal" leaves the terminal's own. */
+  ground: "paint" | "terminal"
+  palette: Palette
+  /** Clone colours, cycled by clone. Derived themes keep them visibly apart. */
+  identity: readonly string[]
+  syntax: SyntaxTheme
 }
 
-export const palette: Palette = nightingale
+export const nightingaleTheme: Theme = {
+  name: "nightingale",
+  kind: "dark",
+  ground: "terminal",
+  palette: nightingale,
+  identity: [nightingale.func, nightingale.keyword, nightingale.constant, nightingale.tag, nightingale.string],
+  syntax: syntaxTheme,
+}
+
+let current: Theme = nightingaleTheme
+let version = 0
+
+/** The current theme's roles. setTheme changes this object in place, so `palette.x` read at draw time follows a switch. */
+export const palette: Palette = { ...nightingale }
 
 export type Role = Exclude<keyof Palette, "areaDead" | "areaDupes" | "areaHealth">
+
+const identityList: string[] = [...nightingaleTheme.identity]
+/** Each clone's tree reads as one unit in one of these, cycled by clone. setTheme refills it in place. */
+export const identity: readonly string[] = identityList
+
+export function setTheme(t: Theme): void {
+  if (t === current) return
+  current = t
+  Object.assign(palette, t.palette)
+  identityList.splice(0, identityList.length, ...t.identity)
+  version++
+}
+
+export function currentTheme(): Theme {
+  return current
+}
+
+/** The code preview's TextMate theme for the current theme. Its name is unique per theme. */
+export function currentSyntax(): SyntaxTheme {
+  return current.syntax
+}
+
+/** Changes on every setTheme: a cache of coloured output keys on it. */
+export function themeVersion(): number {
+  return version
+}
+
+/** Paints the whole frame with the ground, when the theme paints one. Call it first. */
+export function paintGround(frame: Frame): void {
+  if (current.ground === "paint") paint(frame, frame.rect, { bg: palette.background as Hex })
+}
 
 export function areaColor(p: Panel): string {
   return p === "dead-code" ? palette.areaDead : p === "dupes" ? palette.areaDupes : palette.areaHealth
 }
-
-/** Each clone's tree reads as one unit in one of these, cycled by clone. */
-export const identity: readonly string[] = [palette.func, palette.keyword, palette.constant, palette.tag, palette.string]
 
 export interface Ink {
   fg?: Role | `#${string}`
@@ -76,7 +112,8 @@ const hex = (c: Ink["fg"]): `#${string}` | undefined =>
 /** A style id for a role pair. tui keeps each style once, so this is cheap every frame. */
 export function ink(frame: Frame, i: Ink): number {
   const fg = hex(i.fg)
-  const bg = hex(i.bg)
+  // on a painted ground, text without a background must not show the terminal's through it
+  const bg = hex(i.bg) ?? (current.ground === "paint" ? (palette.background as Hex) : undefined)
   return frame.styles.style({
     ...(fg ? { fg } : {}),
     ...(bg ? { bg } : {}),
@@ -85,6 +122,13 @@ export function ink(frame: Frame, i: Ink): number {
     ...(i.underline ? { underline: true } : {}),
     ...(i.strikethrough ? { strikethrough: true } : {}),
   })
+}
+
+/** Text for a label drawn on `c` (a badge, a mark): the ground or the text colour, whichever reads better. */
+export function onColor(c: string): Hex {
+  const bg = palette.background as Hex
+  const fg = palette.text as Hex
+  return ratio(bg, c as Hex) >= ratio(fg, c as Hex) ? bg : fg
 }
 
 /** 2 = bad, 1 = warn, 0 = no signal. Same buckets as Go v1's severityRank. */
@@ -102,13 +146,5 @@ export function markColor(tone: MarkTone): `#${string}` {
 
 /** Linear blend of two #rrggbb colours, t from 0 (a) to 1 (b). */
 export function mix(a: string, b: string, t: number): `#${string}` {
-  const pa = Number.parseInt(a.slice(1), 16)
-  const pb = Number.parseInt(b.slice(1), 16)
-  const ch = (shift: number) => {
-    const x = (pa >> shift) & 255
-    const y = (pb >> shift) & 255
-    return Math.round(x + (y - x) * Math.min(1, Math.max(0, t)))
-  }
-  const v = (ch(16) << 16) | (ch(8) << 8) | ch(0)
-  return `#${v.toString(16).padStart(6, "0")}`
+  return mixHex(a as Hex, b as Hex, t)
 }

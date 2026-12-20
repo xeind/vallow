@@ -1,0 +1,196 @@
+// Themes from outside: a Shiki (VS Code) editor theme, or the terminal's own
+// palette. Both fill the same roles, then rescue them to the contrast rules
+// in docs/v2/ux/look.md ("Roles").
+import { distance, type Hex, isDark, mixHex, parseHex, ratio, rescue } from "./contrast.ts"
+import { nightingale } from "./nightingale.ts"
+import type { Palette, Theme } from "./roles.ts"
+import { buildSyntax, rescueSyntax, scopesOf } from "./syntax.ts"
+
+type Area = "areaDead" | "areaDupes" | "areaHealth"
+/** Raw role colours before the contrast rules. Areas are picked after, from the settled roles. */
+type Draft = Record<Exclude<keyof Palette, Area>, Hex>
+
+/** Colours closer than this in OKLab read as one: nord's keyword and constant are 0.0 apart. */
+export const MIN_DISTANCE = 0.06
+
+/** The first candidate far enough from everything in `taken`, else the first candidate. */
+function pickDistinct(candidates: Hex[], taken: Hex[]): Hex {
+  return candidates.find((c) => taken.every((t) => distance(c, t) >= MIN_DISTANCE)) ?? (candidates[0] as Hex)
+}
+
+/** Up to five clone colours, each far enough from the others. */
+function distinctIdentity(p: Record<keyof Palette, Hex>): Hex[] {
+  const out: Hex[] = []
+  for (const c of [p.func, p.keyword, p.constant, p.tag, p.string, p.warn, p.good, p.accent, p.bad]) {
+    if (out.length < 5 && out.every((t) => distance(c, t) >= MIN_DISTANCE)) out.push(c)
+  }
+  return out
+}
+
+/** Applies the Roles table's rules, in an order where each ground is final before what sits on it. */
+function settle(d: Draft): Palette {
+  const bg = d.background
+  const surface = rescue(d.surface, [bg], 1.12)
+  const selection = rescue(d.selection, [bg], 1.3)
+  const on = (c: Hex) => rescue(c, [bg], 4.5)
+  const r = {
+    good: on(d.good),
+    warn: on(d.warn),
+    bad: on(d.bad),
+    keyword: on(d.keyword),
+    string: on(d.string),
+    func: on(d.func),
+    tag: on(d.tag),
+    constant: on(d.constant),
+    accent: on(d.accent),
+  }
+  // the three panels must not share a colour, nor look like an error
+  const areaHealth = pickDistinct([r.good, r.string, r.tag, r.func], [r.bad])
+  const areaDead = pickDistinct([r.constant, r.warn, r.tag, r.accent, r.string], [r.bad, areaHealth])
+  const areaDupes = pickDistinct([r.keyword, r.func, r.tag, r.accent, r.constant, r.string], [r.bad, areaHealth, areaDead])
+  return {
+    ...r,
+    background: bg,
+    surface,
+    selection,
+    text: rescue(d.text, [bg, surface], 4.5),
+    dim: rescue(d.dim, [bg, surface], 4.5),
+    faint: rescue(d.faint, [bg], 1.35),
+    onSelection: rescue(d.onSelection, [selection], 4.5),
+    comment: rescue(d.comment, [bg], 3),
+    areaDead,
+    areaDupes,
+    areaHealth,
+  }
+}
+
+const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)
+
+/** Defaults when a theme names no status colour at all. */
+const STATUS = {
+  dark: { good: "#89c471", warn: "#ff9e3b", bad: "#e14c4c" },
+  light: { good: "#1a7f37", warn: "#9a6700", bad: "#cf222e" },
+} as const
+
+/**
+ * A Shiki theme JSON (`@shikijs/themes/<name>`'s default export) as Vallow roles.
+ * Checked by hand: anything missing falls back as look.md's mapping table says.
+ */
+export function fromShiki(json: unknown, name: string): Theme {
+  const t = isRecord(json) ? json : {}
+  const colors = isRecord(t["colors"]) ? t["colors"] : {}
+  const kind: "dark" | "light" = t["type"] === "light" ? "light" : "dark"
+  const tokenColors = Array.isArray(t["tokenColors"]) ? t["tokenColors"] : []
+
+  const raw = (key: string, ground: Hex): Hex | undefined => {
+    const v = colors[key]
+    return typeof v === "string" ? parseHex(v, ground) : undefined
+  }
+  const background = raw("editor.background", "#000000") ?? (kind === "light" ? "#ffffff" : "#1e1e1e")
+  const first = (keys: string[], ground: Hex = background): Hex | undefined => {
+    for (const k of keys) {
+      const c = raw(k, ground)
+      if (c) return c
+    }
+    return undefined
+  }
+  // longest selector that equals the target scope or is a dot prefix of it
+  const scope = (targets: string[]): Hex | undefined => {
+    let best: Hex | undefined
+    let len = -1
+    for (const rule of tokenColors) {
+      if (!isRecord(rule) || !isRecord(rule["settings"])) continue
+      const fg = rule["settings"]["foreground"]
+      if (typeof fg !== "string") continue
+      for (const sel of scopesOf(rule))
+        for (const target of targets)
+          if ((target === sel || target.startsWith(`${sel}.`)) && sel.length > len) {
+            const c = parseHex(fg, background)
+            if (c) {
+              best = c
+              len = sel.length
+            }
+          }
+    }
+    return best
+  }
+
+  const fg = typeof t["fg"] === "string" ? parseHex(t["fg"], background) : undefined
+  const text = first(["editor.foreground"]) ?? fg ?? (kind === "light" ? "#000000" : "#d4d4d4")
+  const func = scope(["entity.name.function"])
+  // focusBorder comes last: many themes set it near the ground (look.md, "From a Shiki theme")
+  const accent =
+    [first(["textLink.foreground"]), first(["button.background"]), func, first(["focusBorder"])].find(
+      (c): c is Hex => c !== undefined && ratio(c, background) >= 3,
+    ) ??
+    func ??
+    text
+  const fallback = STATUS[kind]
+  const good = first(["terminal.ansiGreen", "gitDecoration.addedResourceForeground"]) ?? scope(["string"]) ?? fallback.good
+  const warn = first(["terminal.ansiYellow", "editorWarning.foreground"]) ?? scope(["constant.numeric"]) ?? fallback.warn
+  const bad = first(["terminal.ansiRed", "editorError.foreground"]) ?? scope(["invalid"]) ?? fallback.bad
+  const keyword = scope(["keyword.control", "keyword", "storage.type"]) ?? accent
+  const string = scope(["string.quoted", "string"]) ?? good
+  const constant = scope(["constant.numeric", "constant.language"]) ?? warn
+  const surface = first(["editorWidget.background", "sideBar.background"]) ?? background
+  const palette = settle({
+    background,
+    text,
+    dim: first(["descriptionForeground", "editorLineNumber.activeForeground"]) ?? mixHex(text, background, 0.4),
+    faint: first(["panel.border", "editorGroup.border"]) ?? mixHex(text, background, 0.82),
+    surface,
+    selection: first(["list.activeSelectionBackground", "editor.selectionBackground"]) ?? mixHex(background, accent, 0.3),
+    onSelection: first(["list.activeSelectionForeground"], surface) ?? text,
+    accent,
+    good,
+    warn,
+    bad,
+    keyword,
+    string,
+    func: func ?? accent,
+    tag: scope(["entity.name.tag", "entity.name.type"]) ?? func ?? accent,
+    constant,
+    comment: scope(["comment"]) ?? mixHex(text, background, 0.4),
+  })
+  const identity = distinctIdentity(palette as Record<keyof Palette, Hex>)
+  return { name, kind, ground: "paint", palette, identity, syntax: rescueSyntax(tokenColors, palette, `vallow-${name}`, kind) }
+}
+
+/** What the terminal said about its colours. Any of it may be missing. */
+export interface TerminalColors {
+  fg?: Hex
+  bg?: Hex
+  /** ANSI 0–15, by index. */
+  ansi: (Hex | undefined)[]
+}
+
+/** The terminal's own palette as roles (look.md, "The terminal theme"). Missing slots take nightingale's colour. */
+export function fromTerminal(tc: TerminalColors): Theme {
+  const n = nightingale as Record<keyof Palette, Hex>
+  const a = (i: number, or: Hex): Hex => tc.ansi[i] ?? or
+  const background = tc.bg ?? a(0, n.background)
+  const text = tc.fg ?? a(7, n.text)
+  const kind = isDark(background) ? "dark" : "light"
+  const accent = a(4, n.accent)
+  const palette = settle({
+    background,
+    text,
+    dim: mixHex(text, background, 0.4),
+    faint: mixHex(text, background, 0.82),
+    surface: mixHex(background, text, 0.06),
+    selection: mixHex(background, accent, 0.3),
+    onSelection: text,
+    accent,
+    func: accent,
+    good: a(2, n.good),
+    string: a(2, n.string),
+    warn: a(3, n.warn),
+    constant: a(3, n.constant),
+    bad: a(1, n.bad),
+    keyword: a(5, n.keyword),
+    tag: a(6, n.tag),
+    comment: a(8, n.comment),
+  })
+  const identity = distinctIdentity(palette as Record<keyof Palette, Hex>)
+  return { name: "terminal", kind, ground: "terminal", palette, identity, syntax: buildSyntax(palette, "vallow-terminal", kind) }
+}
