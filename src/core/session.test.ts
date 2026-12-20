@@ -113,6 +113,18 @@ test("a degraded run counts nothing as fixed, sets no baseline and settles no de
   assert.deepEqual(s.delegations[0]?.outcome?.fixed, [unused("b", 0).id])
 })
 
+test("a suppressed finding leaves the report without counting as fixed; undo counts it again", () => {
+  const a = unused("a", 1).id
+  let s = reduce(createSession("/p", "fallow"), { type: "run-finished", at: 1, result: result(unused("a", 1), unused("b", 2)) })
+  s = reduce(s, { type: "suppressed", findingId: a })
+  s = reduce(s, { type: "suppressed", findingId: a })
+  assert.deepEqual(s.suppressed, [a])
+  s = reduce(s, { type: "run-finished", at: 2, result: result(unused("b", 2)) })
+  assert.deepEqual(fixedIds(s), [])
+  s = reduce(s, { type: "unsuppressed", findingId: a })
+  assert.deepEqual(fixedIds(s), [a])
+})
+
 test("notes are added and removed by id", () => {
   const note = { id: "n1", author: "agent" as const, findingId: "f", body: "dead since v2", createdAt: "2026-12-20" }
   let s = reduce(createSession("/p", "fallow"), { type: "note-added", note })

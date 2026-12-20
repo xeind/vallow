@@ -14,12 +14,15 @@ export type SessionAction =
   /** Clears the finding's marks, or every mark without findingId. */
   | { type: "marks-cleared"; findingId?: string }
   /** Replaces a delegation with the same id. */
+  | { type: "suppressed"; findingId: string }
+  /** An undone suppress: the finding counts again. */
+  | { type: "unsuppressed"; findingId: string }
   | { type: "delegated"; delegation: Delegation }
   /** Records which of its findings the last run still reports. Only the agent's own re-run sends it. */
   | { type: "delegation-settled"; id: string; at: number }
 
 export function createSession(root: string, engine: string): Session {
-  return { root, engine, run: { state: "idle" }, notes: [], marks: [], delegations: [] }
+  return { root, engine, run: { state: "idle" }, notes: [], marks: [], delegations: [], suppressed: [] }
 }
 
 export function reduce(s: Session, a: SessionAction): Session {
@@ -51,6 +54,10 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, notes: s.notes.filter((n) => n.id !== a.noteId) }
     case "mark-added":
       return { ...s, marks: [...s.marks.filter((m) => m.id !== a.mark.id), a.mark] }
+    case "suppressed":
+      return s.suppressed.includes(a.findingId) ? s : { ...s, suppressed: [...s.suppressed, a.findingId] }
+    case "unsuppressed":
+      return { ...s, suppressed: s.suppressed.filter((id) => id !== a.findingId) }
     case "delegated":
       return { ...s, delegations: [...s.delegations.filter((d) => d.id !== a.delegation.id), a.delegation] }
     case "delegation-settled": {
@@ -77,5 +84,5 @@ export function fixedIds(s: Session): string[] {
   // A degraded run can miss findings that still exist; never count those as fixed.
   if (!s.baseline || !s.result || isDegraded(s.result)) return []
   const now = new Set(s.result.findings.map((f) => f.id))
-  return s.baseline.filter((id) => !now.has(id))
+  return s.baseline.filter((id) => !now.has(id) && !s.suppressed.includes(id))
 }

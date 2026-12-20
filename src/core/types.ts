@@ -192,5 +192,7 @@ export interface Session {
   notes: Note[]
   marks: Mark[]
   delegations: Delegation[]
+  /** Ids the user suppressed: they leave fallow's report without being fixed. */
+  suppressed: string[]
   focus?: string
 }
