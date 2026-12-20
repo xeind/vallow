@@ -4,14 +4,34 @@ import { type AppOptions, type Frame, type Key, runApp } from "tui"
 import { rerun, type Store } from "../core/store.ts"
 import type { Engine, Panel } from "../core/types.ts"
 import { loadConfig } from "../config/config.ts"
-import { type AppControl, bindCommands, type Command, commands, type Ctx, dispatchKey, followFocus, footerHints, helpEntries, modeOf, toast } from "./commands.ts"
+import { loadState, statePath } from "../config/state.ts"
+import {
+  type AppControl,
+  bindCommands,
+  type Command,
+  commands,
+  type Ctx,
+  dispatchKey,
+  followFocus,
+  footerHints,
+  helpEntries,
+  hintEntries,
+  modeOf,
+  paletteEntries,
+  toast,
+} from "./commands.ts"
 import { planHelp } from "./draw/chrome.ts"
+import type { DetailContext } from "./draw/detail.ts"
+import { firstScreen, hasPackageJson } from "./flows/first_minute.ts"
+import { startView } from "./flows/remember.ts"
 import { hitAt } from "./draw/hit.ts"
 import { listRows, TOAST_MS, view } from "./draw/view.ts"
-import { createFixedMotion } from "./motion/fixed.ts"
-import { createFlash } from "./motion/flash.ts"
-import { WAVE_TICK_MS } from "./motion/wave.ts"
+import { vallowAgent } from "../session/agent.ts"
+import { createMotion, type MotionMode, motionMode } from "./motion/motion.ts"
 import { initialView, PANELS, rowsOf, selectedIndex, selectedRow, type ViewState } from "./state.ts"
+import { DEFAULT_THEME, loadTheme, themeKind, themeNames } from "./theme/catalog.ts"
+import { currentTheme, setTheme } from "./theme/roles.ts"
+import { createPaletteWatcher, type PaletteWatcher, probeAtStart, terminalColors } from "./theme/terminal.ts"
 
 export interface AppDeps {
   store: Store
@@ -24,6 +44,16 @@ export interface AppDeps {
   delegate?: Ctx["delegate"]
   /** Wall clock, for elapsed times and toasts; tests pin it. */
   now?: () => number
+  /** The view to start with (ux's startView); initialView() when absent. */
+  start?: ViewState
+  /** state.json: quit saves the view there and T the theme. Nothing is saved when absent. */
+  statePath?: string
+  /** look's themes for the T picker; T is off without them. */
+  themes?: Ctx["themes"]
+  /** "off" shows every animation's end state at once (VALLOW_MOTION=off, `motion` in config). */
+  motion?: MotionMode
+  /** Re-asks the terminal for its colours on focus and resize, for the `terminal` theme. */
+  paletteWatcher?: PaletteWatcher
 }
 
 /** What the running terminal app gives the loop; runApp's and createTestApp's handles both fit. */
@@ -40,16 +70,17 @@ export interface VallowApp {
 }
 
 export function vallowApp(deps: AppDeps): VallowApp {
-  let current: ViewState = initialView()
+  let current: ViewState = deps.start ?? initialView()
+  const packageJson = hasPackageJson(deps.store.get().root)
+  let size = ""
   let screen: Screen = { redraw: () => {}, stop: () => {} }
   let handOff: AppControl["handOff"] = async (fn) => fn()
   let frame: Frame | undefined
-  let tick: ReturnType<typeof setTimeout> | undefined
-  const fixed = createFixedMotion()
-  const flash = createFlash()
   let lastFocus = deps.store.get().focus
   const now = deps.now ?? Date.now
   const redraw = () => screen.redraw()
+  // one clock for every animation: it asks for frames only while something moves
+  const motion = createMotion({ mode: deps.motion ?? "on", redraw })
 
   const app: AppControl = {
     quit: () => screen.stop(),
@@ -75,32 +106,55 @@ export function vallowApp(deps: AppDeps): VallowApp {
     args: deps.args,
     commands: deps.commands ?? commands,
     ...(deps.delegate ? { delegate: deps.delegate } : {}),
+    ...(deps.themes ? { themes: deps.themes } : {}),
+    ...(deps.statePath ? { statePath: deps.statePath } : {}),
+  }
+
+  /** ux's empty or error state, with the user's own keys for its next steps. */
+  function first(): DetailContext["first"] {
+    const screen = firstScreen(deps.store.get(), packageJson)
+    if (!screen) return undefined
+    const help = helpEntries(ctx)
+    const next = screen.next.flatMap((id) => {
+      const e = help.find((h) => h.id === id)
+      return e?.keys[0] ? [{ keys: e.keys[0], label: e.label }] : []
+    })
+    return { screen, next }
   }
 
   const options: AppOptions = {
     view(f) {
       frame = f
+      // a resize may come from a new terminal profile: ask for its colours again
+      const rectKey = `${f.rect.columns}x${f.rect.rows}`
+      if (size && rectKey !== size) deps.paletteWatcher?.reprobe()
+      size = rectKey
+      const fs = first()
       view(f, deps.store.get(), current, {
+        ...(current.firstRunHint ? { hint: hintEntries(ctx) } : {}),
+        ...(current.overlay === "palette" ? { palette: paletteEntries(ctx) } : {}),
+        ...(current.overlay === "menu" ? { menu: footerHints(ctx) } : {}),
+        ...(current.overlay === "themes" && ctx.themes
+          ? { themes: ctx.themes.names().map((name) => ({ name, ...kindOf(name) })) }
+          : {}),
+        ...(fs ? { first: fs } : {}),
         scrolling: scrolling(),
         help: helpEntries(ctx),
         footer: footerHints(ctx),
-        fixed,
-        flash,
+        motion,
         now: now(),
         redraw,
         ...(listColumns !== undefined ? { listColumns } : {}),
       })
-      // the wave and the elapsed time move while fallow runs or an agent works, and stop after
-      const s = deps.store.get()
-      const moving = s.run.state === "running" || s.delegations.some((d) => !d.outcome)
-      if (moving && !tick)
-        tick = setTimeout(() => {
-          tick = undefined
-          redraw()
-        }, WAVE_TICK_MS)
     },
-    keys: (key) => (key.name === "mouse" ? pointer(key) : dispatchKey(key, ctx).handled),
+    keys: (key) => {
+      if (key.name === "reply") return deps.paletteWatcher?.take(key.text) ?? false
+      return key.name === "mouse" ? pointer(key) : dispatchKey(key, ctx).handled
+    },
     mouse: true,
+    onFocusChange: (on) => {
+      if (on) deps.paletteWatcher?.reprobe()
+    },
   }
 
   // ── scrollbars ────────────────────────────────────────────────────────
@@ -204,7 +258,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
   // agent, `vallow session navigate`); this says so, after it has moved.
   function announce(findingId: string): void {
     if (selectedRow(deps.store.get(), current)?.finding.id !== findingId) return
-    flash.trigger(findingId)
+    motion.flash.trigger(findingId)
     toast(ctx, "agent moved focus · b back")
   }
 
@@ -226,20 +280,65 @@ export function vallowApp(deps: AppDeps): VallowApp {
       return () => {
         unfollow()
         unsubscribe()
-        if (tick) clearTimeout(tick)
-        tick = undefined
+        motion.dispose()
       }
     },
   }
 }
 
+/** The note beside a theme in the T picker. */
+function kindOf(name: string): { kind?: string } {
+  const k = name === "terminal" ? "your terminal" : themeKind(name)
+  return k ? { kind: k } : {}
+}
+
+/**
+ * The T picker's themes: `terminal` first (once the terminal has said its
+ * colours), then dark, then light. A quick run of j presses loads themes
+ * out of order, so only the last one asked for is applied.
+ */
+export function themeControl(redraw: () => void): NonNullable<Ctx["themes"]> {
+  const rank = (n: string) => (n === "terminal" ? 0 : themeKind(n) === "light" ? 2 : 1)
+  const ordered = [...themeNames].sort((a, b) => rank(a) - rank(b))
+  let asked = 0
+  return {
+    names: () => ordered.filter((n) => n !== "terminal" || terminalColors() !== undefined),
+    current: () => currentTheme().name,
+    set(name) {
+      const n = ++asked
+      void loadTheme(name).then((t) => {
+        if (!t || n !== asked) return
+        setTheme(t)
+        redraw()
+      })
+    },
+  }
+}
+
 /** Runs the TUI until the user quits, and the first run of the engine. Returns the exit code. */
-export async function runVallow(deps: Omit<AppDeps, "commands">): Promise<number> {
-  const { config, issues } = loadConfig()
+export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "statePath" | "themes" | "paletteWatcher" | "motion">): Promise<number> {
+  const { config, issues } = loadConfig(undefined, { themes: themeNames })
   const bound = bindCommands(commands, config.keybindings)
-  const v = vallowApp({ ...deps, commands: bound.commands })
+  const path = statePath()
+  // the terminal is asked before tui owns it; `terminal` needs its answer
+  await probeAtStart()
+  const themeName = config.theme ?? loadState(path).theme ?? DEFAULT_THEME
+  const theme = await loadTheme(themeName)
+  if (theme) setTheme(theme)
+  let redraw = () => {}
+  const paletteWatcher = createPaletteWatcher({ write: (s) => process.stdout.write(s), changed: () => redraw() })
+  const v = vallowApp({
+    ...deps,
+    commands: bound.commands,
+    start: startView(deps.store.get().root, path),
+    statePath: path,
+    themes: themeControl(() => redraw()),
+    paletteWatcher,
+    motion: motionMode(process.env, config.motion),
+  })
   for (const issue of issues) toast(v.ctx, issue, "error")
   for (const issue of bound.issues) toast(v.ctx, `keybindings.${issue.id}: ${issue.message}`, "error")
+  if (!theme) toast(v.ctx, `theme ${themeName} is not available; using ${DEFAULT_THEME}`, "error")
 
   // The editor hand-off stops the app, runs the editor on the terminal, and
   // starts a new app on the same state (docs/v2/PROBES.md).
@@ -250,7 +349,10 @@ export async function runVallow(deps: Omit<AppDeps, "commands">): Promise<number
       handle.stop()
     })
 
-  let handle = runApp(v.options)
+  // one agent server for the whole run, so `vallow mcp` keeps reaching it across editor hand-offs
+  const options = { ...v.options, agent: vallowAgent(bound.commands) }
+  let handle = runApp(options)
+  redraw = () => handle.redraw()
   let detach = v.attach(handle, handOff)
   void rerun(deps.store, deps.engine, deps.args)
   for (;;) {
@@ -258,9 +360,12 @@ export async function runVallow(deps: Omit<AppDeps, "commands">): Promise<number
     detach()
     const next = pending
     pending = undefined
-    if (!next) return code
+    if (!next) {
+      paletteWatcher.stop()
+      return code
+    }
     next.fn()
-    handle = runApp(v.options)
+    handle = runApp(options)
     detach = v.attach(handle, handOff)
     next.resume()
   }

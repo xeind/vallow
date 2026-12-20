@@ -10,6 +10,7 @@ import { createStore } from "./core/store.ts"
 import type { Engine } from "./core/types.ts"
 import { parseAudit } from "./engines/audit.ts"
 import { type FallowEngine, fallowEngine, parseReport } from "./engines/fallow.ts"
+import { serveAgentMcp } from "./session/agent.ts"
 import { startSessionServer } from "./session/server.ts"
 import { runVallow } from "./ui/app.ts"
 
@@ -17,7 +18,7 @@ const USAGE = `Usage: vallow [--root DIR] [--base [REF]] [--fallow CMD] [--input
 
   --base [REF]  review a branch: run \`fallow audit\` against REF, or against
                 the merge base fallow finds when REF is left out
-       vallow session …    vallow skill …`
+       vallow session …    vallow skill …    vallow mcp`
 
 interface Options {
   root: string
@@ -66,6 +67,8 @@ function auditEngine(fallow: FallowEngine, base: string): Engine {
 async function main(argv: string[]): Promise<number> {
   const sub = argv[0]
   if (sub === "session" || sub === "skill") return runCli(argv)
+  // agents snapshot the screen and press view-only keys through this MCP server (AGENT-API.md §2)
+  if (sub === "mcp") return serveAgentMcp() ? 0 : 2
   const o = parseArgs(argv)
   if (typeof o === "string") {
     ;(o === USAGE ? process.stdout : process.stderr).write(`${o}\n`)

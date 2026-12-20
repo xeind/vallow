@@ -1,9 +1,10 @@
 // One area panel: the group chips, then the rows of the selected group.
 import { type Frame, type Rect, text, truncate, widthOf } from "tui"
-import type { Mark, Panel, Session } from "../../core/types.ts"
+import { isDegraded, type Mark, type Panel, type Session } from "../../core/types.ts"
 import { groupsOf, PANELS, rowsOf, selectedIndex, type ViewState } from "../state.ts"
-import { areaColor, identity, ink, markColor, mix, palette, severityColor, type Role } from "../theme/roles.ts"
+import { areaColor, identity, ink, markColor, mix, onColor, palette, severityColor, type Role } from "../theme/roles.ts"
 import { chipTitle, cloneNames, count as num, groupSummary, type Shown, show } from "./model.ts"
+import type { Motion } from "../motion/motion.ts"
 import { waveCells } from "../motion/wave.ts"
 import { ghostsOf, type RowWork, workOf } from "./delegation.ts"
 import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
@@ -28,12 +29,12 @@ function chips(frame: Frame, r: Rect, session: Session, panel: Panel, active: nu
         { text: ` ${chipTitle(g)} `, style: ink(frame, { fg: focused ? "onSelection" : "text", bg: on, bold: true }) },
         { text: num(count), style: ink(frame, { fg: worst ? sev : focused ? "onSelection" : "text", bg: on, bold: true }) },
         { text: " ", style: ink(frame, { bg: on }) },
-        { text: " ", style: 0 },
+        { text: " ", style: ink(frame, {}) },
       ]
     return [
       { text: `${chipTitle(g)} `, style: ink(frame, { fg: "dim" }) },
       { text: num(count), style: ink(frame, { fg: sev }) },
-      { text: "  ", style: 0 },
+      { text: "  ", style: ink(frame, {}) },
     ]
   })
   const w = (s: Segment[]) => s.reduce((n, p) => n + widthOf(p.text), 0)
@@ -45,7 +46,9 @@ function chips(frame: Frame, r: Rect, session: Session, panel: Panel, active: nu
   if (start > 0) x = text(frame, x, r.y, "… ", ink(frame, { fg: "dim" }), r)
   for (let i = start; i < parts.length; i++) {
     const p = parts[i] ?? []
-    if (x + w(p) > r.x + r.columns) {
+    // a chip that is not the last keeps two columns free, for the "…" and a space before the border
+    const end = i === parts.length - 1 ? r.x + r.columns : r.x + r.columns - 2
+    if (x + w(p) > end) {
       text(frame, x, r.y, "…", ink(frame, { fg: "dim" }), r)
       break
     }
@@ -53,7 +56,11 @@ function chips(frame: Frame, r: Rect, session: Session, panel: Panel, active: nu
   }
 }
 
-/** A path cut from the left, so the file name stays: "…/sections/ProjectGrid.tsx". */
+/**
+ * A path cut from the left, so the file name stays: "…/sections/ProjectGrid.tsx",
+ * then "…ProjectGrid.tsx". A name too long even alone loses the middle of its
+ * stem and keeps its extension: "Project….tsx".
+ */
 export function truncatePath(path: string, columns: number): string {
   if (widthOf(path) <= columns) return path
   const parts = path.split("/")
@@ -61,7 +68,12 @@ export function truncatePath(path: string, columns: number): string {
     const tail = `…/${parts.slice(i).join("/")}`
     if (widthOf(tail) <= columns) return tail
   }
-  return truncate(parts.at(-1) ?? path, columns)
+  const name = parts.at(-1) ?? path
+  if (widthOf(name) + 1 <= columns) return `…${name}`
+  const dot = name.lastIndexOf(".")
+  const ext = dot > 0 ? name.slice(dot) : ""
+  if (ext && widthOf(ext) + 2 <= columns) return truncate(name.slice(0, dot), columns - widthOf(ext)) + ext
+  return truncate(name, columns)
 }
 
 /** Paths keep their file name; other text, scoped package names (@scope/name) included, is cut at the end. */
@@ -91,6 +103,14 @@ interface RowLook {
   introduced: boolean | undefined
   /** An agent working on the finding, or one that tried and left it. */
   work: RowWork | undefined
+  /** A new row's accent tint, 1 as it comes in, 0 at rest. */
+  arrive: number
+  /** The time the working wave draws at, in seconds; set only while an agent works on the row. */
+  wave?: number
+  /** How much brighter the ◆N badge is: a new agent note. */
+  pulse: number
+  /** How much brighter the ✗ badge is as it lands. */
+  land: number
 }
 
 function rowBackground(l: RowLook): `#${string}` | undefined {
@@ -100,6 +120,7 @@ function rowBackground(l: RowLook): `#${string}` | undefined {
       ? mix(palette.surface, markColor(l.mark.tone), 0.22)
       : undefined
   if (l.flash > 0.01) bg = mix(bg ?? palette.surface, palette.accent, 0.55 * l.flash)
+  if (l.arrive > 0.01) bg = mix(bg ?? palette.surface, palette.accent, 0.35 * l.arrive)
   return bg
 }
 
@@ -125,13 +146,23 @@ function drawRow(frame: Frame, x: number, y: number, w: number, s: Shown, depth:
 
   // badges sit between the title and the note column: the mark's label, then ◆N
   const badges: { text: string; style: number }[] = []
-  if (l.mark?.label) badges.push({ text: ` ${l.mark.label} `, style: ink(frame, { fg: palette.surface as `#${string}`, bg: markColor(l.mark.tone), bold: true }) })
+  if (l.mark?.label) badges.push({ text: ` ${l.mark.label} `, style: ink(frame, { fg: onColor(markColor(l.mark.tone)), bg: markColor(l.mark.tone), bold: true }) })
   if (l.work?.state === "working") {
     // a small wave beside the agent's name while it works
-    const wave = waveCells(frame.time / 1000, 3).map((w) => w.glyph).join("")
+    const wave = waveCells(l.wave ?? 0, 3).map((w) => w.glyph).join("")
     badges.push({ text: `${wave} ${l.work.agent}`, style: on("accent", true) })
-  } else if (l.work?.state === "remaining") badges.push({ text: `✗ ${l.work.agent}`, style: on("bad", true) })
-  if (l.notes.count > 0) badges.push({ text: `◆${l.notes.count}`, style: on(l.notes.agent ? "accent" : "warn", true) })
+  } else if (l.work?.state === "remaining") {
+    const fg = l.land > 0.01 ? mix(palette.bad, palette.text, 0.6 * l.land) : ("bad" as const)
+    badges.push({ text: `✗ ${l.work.agent}`, style: on(fg, true) })
+  }
+  if (l.notes.count > 0) {
+    const fg = l.notes.agent ? ("accent" as const) : ("warn" as const)
+    const style =
+      l.pulse > 0.01
+        ? ink(frame, { fg, bg: mix(bg ?? palette.surface, palette[fg], 0.45 * l.pulse), bold: true })
+        : on(fg, true)
+    badges.push({ text: `◆${l.notes.count}`, style })
+  }
   // a short row keeps its title: the label goes first, the tint and bar still show the tone
   const fixedW = x + w - cx - (l.noteW > 0 ? l.noteW + 2 : 1)
   const want = Math.min(widthOf(s.title), 12)
@@ -160,6 +191,7 @@ export interface ListContext {
   tabs?: boolean
   /** Whether the list just moved: its scrollbar shows. */
   scrolling?: boolean
+  motion: Motion
 }
 
 const SHORT_NAMES: Record<Panel, string> = { "dead-code": "Dead", dupes: "Dupes", health: "Health" }
@@ -194,6 +226,16 @@ function tabSegments(frame: Frame, tabs: Tab[], focused: Panel): Segment[] {
   ])
 }
 
+/** Where the panel in `r` draws its selected row; undefined when it has none. Mirrors drawAreaPanel at rest. */
+export function selectedRowRect(r: Rect, session: Session, view: ViewState, panel: Panel): Rect | undefined {
+  const rows = rowsOf(session, view, panel).length
+  const list = { x: r.x + 1, y: r.y + 2, columns: r.columns - 2, rows: r.rows - 3 }
+  if (rows === 0 || list.rows <= 0) return undefined
+  const cursor = selectedIndex(session, view, panel)
+  const start = firstVisible(view.panels[panel].offset, cursor, list.rows, rows)
+  return { x: list.x, y: list.y + cursor - start, columns: list.columns, rows: 1 }
+}
+
 /** Draws one area panel in r. */
 export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContext): void {
   const { session, view } = c
@@ -215,12 +257,16 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
     title.push({ text: `  /${view.filter.text}${view.filter.editing ? "▌" : ""}`, style: ink(frame, { fg: "accent" }) })
   const score = session.result?.healthScore
   if (panel === "health" && score) {
-    const role = score.score >= 80 ? "good" : score.score >= 60 ? "warn" : "bad"
-    title.push({ text: `  ● ${score.score} ${score.grade}`, style: ink(frame, { fg: role }) })
+    // the score counts to its new value after a re-run, green going up and red going down
+    const g = c.motion.gauge.at(frame)
+    const shown = g ? Math.round(g.shown) : score.score
+    const role = g && g.direction !== 0 ? (g.direction > 0 ? "good" : "bad") : score.score >= 80 ? "good" : score.score >= 60 ? "warn" : "bad"
+    title.push({ text: `  ● ${shown} ${score.grade}`, style: ink(frame, { fg: role }) })
   }
   const footer: Segment[] =
     focused && rows.length > 0 ? [{ text: `${num(cursor + 1)} of ${num(rows.length)}`, style: ink(frame, { fg: "dim" }) }] : []
-  const inner = drawPanel(frame, r, { border: focused ? area : (palette.faint as `#${string}`), title, footer })
+  const border = mix(palette.faint, area, c.motion.focus.level(frame, panel))
+  const inner = drawPanel(frame, r, { border, title, footer })
   if (inner.rows <= 0) return
 
   chips(frame, { ...inner, rows: 1 }, session, panel, gi, focused)
@@ -228,7 +274,12 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
   if (list.rows <= 0) return
 
   if (rows.length === 0) {
-    if (drawGhosts(frame, list, list.y, session, panel, c.now, 1)) return
+    // the last finding gone: confetti over the empty list, under any overlay
+    for (const p of c.motion.confetti.at(frame, panel, list)) {
+      const hue = identity[(p.x + p.y) % identity.length] ?? palette.accent
+      text(frame, p.x, p.y, p.glyph, ink(frame, { fg: mix(palette.faint, hue, p.level) }), list)
+    }
+    if (drawGhosts(frame, list, list.y, session, panel, c, 1)) return
     const run = session.run.state
     const [msg, role]: [string, Role] =
       run === "running" && !session.result
@@ -241,7 +292,9 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
               ? ["✓ nothing introduced here · i shows inherited", "good"]
             : !session.result
               ? ["", "dim"]
-              : ["✓ no findings", "good"]
+              : isDegraded(session.result)
+                ? ["no findings · analysis incomplete", "warn"]
+                : ["✓ no findings", "good"]
     text(frame, list.x + 1, list.y, msg, ink(frame, { fg: role }), list)
     return
   }
@@ -270,11 +323,26 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
   const introduced = audit ? new Set(audit.introduced) : undefined
   const work = workOf(session)
   const start = firstVisible(view.panels[panel].offset, cursor, list.rows, rows.length)
+  // findings fixed by the last run leave at their old index, pushing the rows under them down:
+  // in that merged list, row i sits one place lower for each leaving row at or above it
+  const gone = [...c.motion.rows.leaving(frame, panel)].sort((a, b) => a.index - b.index)
+  const posOf = (i: number) => gone.reduce((p, l) => (l.index <= p ? p + 1 : p), i)
+  const top = posOf(start)
+  const leaving = gone.filter((l) => l.index >= top && l.index < top + list.rows)
+  for (const l of leaving) {
+    const y = list.y + l.index - top
+    const fg = mix(palette.faint, palette.dim, l.level)
+    const title = show({ finding: l.finding, at: l.finding.at, depth: 0 }, names).title
+    text(frame, list.x + 1 + numW + 3, y, fit(title, Math.max(1, list.columns - numW - 5)), ink(frame, { fg, strikethrough: true }), list)
+  }
   for (let i = start; i < Math.min(rows.length, start + list.rows); i++) {
     const row = rows[i]
     const s = shown[i]
     if (!row || !s) continue
-    drawRow(frame, list.x, list.y + i - start, list.columns, s, row.depth, {
+    const y = list.y + posOf(i) - top
+    if (y >= list.y + list.rows) break
+    const w = row.depth === 0 ? work.get(row.finding.id) : undefined
+    drawRow(frame, list.x, y, list.columns, s, row.depth, {
       ord: (ords[i] ?? "").padStart(numW),
       noteW,
       maxScore,
@@ -286,22 +354,28 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
       notes: (row.depth === 0 && notes.get(row.finding.id)) || { count: 0, agent: false },
       flash: row.depth === 0 && c.flash.findingId === row.finding.id ? c.flash.level : 0,
       introduced: introduced?.has(row.finding.id),
-      work: row.depth === 0 ? work.get(row.finding.id) : undefined,
+      work: w,
+      arrive: row.depth === 0 ? c.motion.rows.arriving(frame, row.finding.id) : 0,
+      ...(w?.state === "working" ? { wave: c.motion.loop(frame) } : {}),
+      pulse: row.depth === 0 ? c.motion.pulse.level(frame, row.finding.id) : 0,
+      land: w?.state === "remaining" ? c.motion.handOff.level(frame, c.now - w.at, "remaining") : 0,
     })
   }
 
   if (c.scrolling) drawScrollbar(frame, r.x + r.columns - 1, list.y, list.rows, rows.length, start + 1, Math.min(list.rows, rows.length), area)
-  drawGhosts(frame, list, list.y + Math.min(rows.length - start, list.rows), session, panel, c.now, numW)
+  drawGhosts(frame, list, list.y + Math.min(rows.length - start + leaving.length, list.rows), session, panel, c, numW)
 }
 
 /** Fixed by an agent: ghost rows under the list settle to ✓ and fade out. True when any was drawn. */
-function drawGhosts(frame: Frame, list: Rect, top: number, session: Session, panel: Panel, now: number, numW: number): boolean {
-  const ghosts = ghostsOf(session, panel, now)
+function drawGhosts(frame: Frame, list: Rect, top: number, session: Session, panel: Panel, c: ListContext, numW: number): boolean {
+  const ghosts = ghostsOf(session, panel, c.now)
+    .map((g) => ({ ...g, level: c.motion.handOff.level(frame, g.ageMs, "fixed") }))
+    .filter((g) => g.level > 0)
   const names = cloneNames(session)
   let gy = top
   for (const g of ghosts) {
     if (gy >= list.y + list.rows) break
-    const fg = mix(palette.faint, palette.good, g.life)
+    const fg = mix(palette.faint, palette.good, g.level)
     const clip = { x: list.x, y: gy, columns: list.columns, rows: 1 }
     const title = show({ finding: g.finding, at: g.finding.at, depth: 0 }, names).title
     const tail = `fixed by ${g.agent} · ${duration(g.tookMs)}`
@@ -312,7 +386,6 @@ function drawGhosts(frame: Frame, list: Rect, top: number, session: Session, pan
     if (tx >= end + 2) text(frame, tx, gy, tail, ink(frame, { fg }), clip)
     gy++
   }
-  if (ghosts.length > 0) frame.animate()
   return ghosts.length > 0
 }
 

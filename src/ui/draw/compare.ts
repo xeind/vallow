@@ -29,7 +29,8 @@ export function wordChanges(a: string, b: string): { left: [number, number][]; r
   const left: [number, number][] = []
   const right: [number, number][] = []
   for (const r of diffLines(ta, tb, 0, 0)) {
-    if (r.kind === "same") continue
+    // indentation is not a difference: copies at different depths are still the same code
+    if (r.kind === "same" || (!r.left?.text.trim() && !r.right?.text.trim())) continue
     if (r.left) left.push([oa[r.left.line] ?? 0, (oa[r.left.line] ?? 0) + r.left.text.length])
     if (r.right) right.push([ob[r.right.line] ?? 0, (ob[r.right.line] ?? 0) + r.right.text.length])
   }
@@ -39,6 +40,19 @@ export function wordChanges(a: string, b: string): { left: [number, number][]; r
 function linesOf(root: string, at: Location): string[] | null {
   const src = loadSource(root, at.path)
   return src ? src.lines.slice(Math.max(0, at.line - 1), at.endLine ?? at.line) : null
+}
+
+/** How a line reads for matching: fallow finds clones by tokens, so whitespace and indentation do not count. */
+const shape = (line: string): string => line.trim().replace(/\s+/g, " ")
+
+/** The two copies as diff rows matched by shape, so equal code faces equal code at any indentation. */
+export function alignedRows(left: string[], right: string[], aStart: number, bStart: number): DiffRow[] {
+  const own = (cell: DiffRow["left"], lines: string[], start: number) => cell && { line: cell.line, text: lines[cell.line - start] ?? "" }
+  return diffLines(left.map(shape), right.map(shape), aStart, bStart).map((r) => {
+    const l = own(r.left, left, aStart)
+    const rt = own(r.right, right, bStart)
+    return { kind: r.kind, ...(l ? { left: l } : {}), ...(rt ? { right: rt } : {}) }
+  })
 }
 
 export interface CompareOptions {
@@ -59,7 +73,7 @@ export function drawCompare(frame: Frame, r: Rect, o: CompareOptions): void {
     text(frame, r.x + 1, r.y, `cannot read ${!left ? a.path : b.path}`, ink(frame, { fg: "dim" }), r)
     return
   }
-  const rows = diffLines(left, right, a.line, b.line)
+  const rows = alignedRows(left, right, a.line, b.line)
   const differ = rows.filter((x) => x.kind !== "same").length
 
   // header: clone-one.ts:1 ↔ clone-two.ts:1 · 1 line differs; when it is

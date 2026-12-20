@@ -11,8 +11,7 @@ import tsx from "@shikijs/langs-precompiled/tsx"
 import { codeToTokensBase, createShikiPrimitive, type ShikiPrimitive, type ThemedToken } from "@shikijs/primitive"
 import { type Frame, type Rect, text, widthOf } from "tui"
 import type { Location } from "../../core/types.ts"
-import { ink, mix, palette } from "../theme/roles.ts"
-import { SYNTAX_THEME_NAME, syntaxTheme } from "../theme/syntax.ts"
+import { currentSyntax, ink, mix, palette, themeVersion } from "../theme/roles.ts"
 
 const LANG_OF: Record<string, string> = {
   ".ts": "tsx",
@@ -32,8 +31,11 @@ const LANG_OF: Record<string, string> = {
 const MAX_COLOURED_LINES = 5000
 
 let shiki: ShikiPrimitive | undefined
+/** The highlighter, with the current theme's syntax loaded. */
 function highlighter(): ShikiPrimitive {
-  shiki ??= createShikiPrimitive({ themes: [syntaxTheme], langs: [tsx, json, css, astro], engine: createJavaScriptRawEngine() })
+  const syntax = currentSyntax()
+  shiki ??= createShikiPrimitive({ themes: [syntax], langs: [tsx, json, css, astro], engine: createJavaScriptRawEngine() })
+  if (!shiki.getLoadedThemes().includes(syntax.name)) shiki.loadTheme(syntax)
   return shiki
 }
 
@@ -43,7 +45,7 @@ export interface Source {
   tokens?: ThemedToken[][]
 }
 
-const cache = new Map<string, { mtimeMs: number; source: Source }>()
+const cache = new Map<string, { mtimeMs: number; theme: number; source: Source }>()
 
 /** The file's lines and colours, or null when it cannot be read. */
 export function loadSource(root: string, path: string): Source | null {
@@ -55,7 +57,8 @@ export function loadSource(root: string, path: string): Source | null {
     return null
   }
   const hit = cache.get(full)
-  if (hit && hit.mtimeMs === mtimeMs) return hit.source
+  const theme = themeVersion()
+  if (hit && hit.mtimeMs === mtimeMs && hit.theme === theme) return hit.source
   let body: string
   try {
     body = readFileSync(full, "utf8")
@@ -67,13 +70,13 @@ export function loadSource(root: string, path: string): Source | null {
   let tokens: ThemedToken[][] | undefined
   if (lang && lines.length <= MAX_COLOURED_LINES) {
     try {
-      tokens = codeToTokensBase(highlighter(), lines.join("\n"), { lang, theme: SYNTAX_THEME_NAME })
+      tokens = codeToTokensBase(highlighter(), lines.join("\n"), { lang, theme: currentSyntax().name })
     } catch {
       tokens = undefined // a grammar failure costs the colours, not the preview
     }
   }
   const source: Source = tokens ? { lines, tokens } : { lines }
-  cache.set(full, { mtimeMs, source })
+  cache.set(full, { mtimeMs, theme, source })
   return source
 }
 
