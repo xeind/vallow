@@ -1,7 +1,7 @@
 // "N fixed" after a re-run: the number counts up to its new value and the
 // label glows, then rests. Both ask for frames only while they move.
 import { easeOut, type Frame } from "tui"
-import { type Clock, createClock } from "./clock.ts"
+import type { Clock } from "./clock.ts"
 
 export const COUNT_MS = 400
 export const GLOW_MS = 1400
@@ -14,7 +14,7 @@ export interface FixedMotion {
   glowStart: number
 }
 
-export function createFixedMotion(clock: Clock = createClock({ mode: "on", redraw: () => {} })): FixedMotion {
+export function createFixedMotion(clock: Clock): FixedMotion {
   return { clock, from: 0, to: 0, start: -Infinity, glowStart: -Infinity }
 }
 

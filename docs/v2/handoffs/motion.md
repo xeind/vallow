@@ -1,29 +1,21 @@
-# Handoff: motion session (UX-PLAN workstream 2)
+# Handoff: motion session (UX-PLAN workstream 2, wave 3 motion)
 
 Owns `src/ui/motion/` and `docs/v2/ux/motion.md`. No git writes without approval.
 
-## Finished (uncommitted; message in /tmp/vallow-commit-motion.txt)
-- Design note `docs/v2/ux/motion.md`: 11 animations, rules, API, baseline.
-- `clock.ts` (mode, resize, progress, one loop/wake timer), `harness.ts` (test drive + fixtures),
-  `fixed.ts` (400 ms), `flash.ts`, `rows.ts`, `gauge.ts`, `focus.ts`, `overlay.ts`, `confetti.ts`,
-  `handoff.ts`, `pulse.ts`, `motion.ts` (createMotion hub). 50 tests pass; verify passed.
-- `measure_vallow.mjs`: first frame and idle CPU in a 200×60 pty. Baseline: 361 ms median, 0.00 % idle.
-- ux added `Config.motion`; `motionMode(process.env, config.motion)` reads it.
+## Finished
+- Workstream 2 animations landed (e3f1fd6); ui wired createMotion and the draw/ levels.
+- Wave 3 (docs/v2/briefs/wave3-comments.md), uncommitted, verify passes (269 tests);
+  messages in /tmp/vallow-commit-motion.txt (3 commits):
+  wave ripples left to right (wave.test.ts); pulse fires on each new agent note id,
+  so replies pulse (pulse.test.ts); WAVE_TICK_MS and default clocks deleted.
+- Step 0 of the brief has no motion rows.
 
 ## In progress
-- Nothing draws yet: waiting on ui to wire createMotion (app.ts) and read the levels (draw/).
+- Waiting for core to merge (`[motion → core] ready to merge` in REQUESTS.md).
 
 ## Next 3 steps
-1. When ui lands the wiring: run the app in Rex with VALLOW_MOTION=off and on; check each
-   animation on fixture-health (`node src/main.ts src/ui/draw/testdata/health`).
+1. After the merge, and once ui draws the wave 3 thread and toast: run the app in Rex on
+   fixture-health, add an agent reply with `vallow session note reply`, check the ◆N pulse.
 2. Re-measure: `node src/ui/motion/measure_vallow.mjs first-frame <root> 15` (budget ≤ 381 ms)
    and `idle-cpu <root> 60` (< 1 %, 0 bytes); write the numbers in docs/v2/ux/motion.md.
-3. Delete `WAVE_TICK_MS` (wave.ts) and the default `createClock` args in fixed.ts / flash.ts
-   once ui no longer uses them.
-
-## Open requests (docs/v2/REQUESTS.md)
-- [motion → ui] app.ts wiring: createMotion, begin() first in view(), drop the WAVE_TICK_MS timer.
-- [motion → ui] draw/ call sites (4)–(11): loop, focus border, overlay, gauge, rows, confetti,
-  pulse, hand-off levels.
-- [motion → ui] NOTE on the agent-200x60 snapshot and model.ts comments (verify passes now).
-- Design exception: the ✓ hand-off ghost ignores resize (removing it would hide what was fixed).
+3. Answer motion findings in review pass 2 / agy's reviews, if any.
