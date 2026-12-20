@@ -26,7 +26,14 @@ const LABELS: Record<string, string> = {
   right: "→",
 }
 
-/** How help and the footer write a shortcut. */
+/** The keys of a shortcut, in order: "] n" is ] then n. */
+export function steps(shortcut: string): string[] {
+  return shortcut.split(" ")
+}
+
+/** How help and the footer write a shortcut: "] n" as "]n". */
 export function keyLabel(shortcut: string): string {
-  return LABELS[shortcut] ?? shortcut
+  return steps(shortcut)
+    .map((k) => LABELS[k] ?? k)
+    .join("")
 }

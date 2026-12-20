@@ -5,19 +5,21 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { createTestApp } from "tui"
 import { createStore } from "../core/store.ts"
-import type { Engine, Finding, RunResult } from "../core/types.ts"
+import type { AuditSummary, Engine, Finding, RunResult } from "../core/types.ts"
 import {
   bindCommands,
   commands,
   dispatchKey,
+  followFocus,
   footerHints,
   helpEntries,
   modeOf,
   type Command,
   type Ctx,
 } from "./commands.ts"
+import { diffLaunch } from "./flows/diff.ts"
 import { editorLaunch } from "./flows/editor.ts"
-import { initialView, rowsOf, selectedRow, type ViewState } from "./state.ts"
+import { comparedCopies, initialView, rowsOf, selectedRow, type ViewState } from "./state.ts"
 
 const suppressLine = (rule: string) => ({
   type: "suppress-line", autoFixable: false, description: "suppress", comment: `// fallow-ignore-next-line ${rule}`,
@@ -69,11 +71,15 @@ interface Harness {
   handOffs: number
   runs: number
   root: string
+  /** Commands a recording harness was asked to launch, with their cwd. */
+  launches: Array<{ argv: string[]; takesTerminal: boolean; cwd: string }>
 }
 
 // Keys go through createTestApp's key reader into dispatchKey, as app.ts
 // will send them; press waits for async commands (re-runs) to finish.
-async function harness(options: { findings?: Finding[]; table?: readonly Command[] } = {}): Promise<Harness> {
+async function harness(
+  options: { findings?: Finding[]; table?: readonly Command[]; audit?: AuditSummary; record?: boolean } = {},
+): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), "vallow-ux-"))
   const file = Array.from({ length: 40 }, (_, i) => `  line ${i + 1}`).join("\n")
   for (const name of ["a.ts", "b.ts", "c.ts"]) writeFileSync(join(root, name), file)
@@ -84,10 +90,12 @@ async function harness(options: { findings?: Finding[]; table?: readonly Command
     name: "fake",
     run: async (): Promise<RunResult> => {
       h.runs++
-      return { engineVersion: "1", elapsedMs: 1, findings }
+      return { engineVersion: "1", elapsedMs: 1, findings, ...(options.audit ? { audit: options.audit } : {}) }
     },
   }
-  store.dispatch({ type: "run-finished", at: 0, result: { engineVersion: "1", elapsedMs: 1, findings } })
+  const audit = options.audit ? { audit: options.audit } : {}
+  store.dispatch({ type: "run-finished", at: 0, result: { engineVersion: "1", elapsedMs: 1, findings, ...audit } })
+  h.launches = []
   let view: ViewState = initialView()
   let pending: Promise<void>[] = []
   const app = createTestApp({
@@ -117,6 +125,9 @@ async function harness(options: { findings?: Finding[]; table?: readonly Command
       },
     },
     ...(options.table ? { commands: options.table } : {}),
+    ...(options.record
+      ? { launch: async (l, cwd) => void h.launches.push({ argv: [...l.argv], takesTerminal: l.takesTerminal, cwd }) }
+      : {}),
   }
   const settle = async () => {
     while (pending.length) {
@@ -411,6 +422,226 @@ test("w: a change saved during a run gets one more run after it", async () => {
   finish()
   await h.press("q")
   assert.equal(h.ctx.view.watching, false, "quit stops watching")
+})
+
+const note = (id: string, findingId: string, author: "user" | "agent") => ({
+  type: "note-added" as const,
+  note: { id, findingId, author, body: "look", createdAt: "2026-12-20T00:00:00Z" },
+})
+
+test("agent focus moves the view; b returns to the user's place, filter included", async () => {
+  const h = await harness()
+  const stop = followFocus(h.ctx)
+  await h.press("/")
+  await h.type("ta")
+  await h.press("enter", "j")
+  assert.equal(selectedId(h), "delta")
+  h.ctx.store.dispatch({ type: "focus", findingId: "small" })
+  assert.equal(h.ctx.view.panel, "dupes")
+  assert.equal(selectedId(h), "small")
+  h.ctx.store.dispatch({ type: "focus", findingId: "flag" })
+  assert.equal(selectedId(h), "flag")
+  assert.deepEqual(footerHints(h.ctx)[0], { id: "focus.back", keys: ["b"], label: "back to my place", group: "Move" })
+  await h.press("b")
+  assert.equal(h.ctx.view.panel, "dead-code")
+  assert.deepEqual(h.ctx.view.filter, { text: "ta", editing: false })
+  assert.equal(selectedId(h), "delta", "b skips the agent's middle stop")
+  assert.equal(h.ctx.view.beforeFocus, undefined)
+  stop()
+})
+
+test("agent focus on a clone unfolds its copies; b folds it again", async () => {
+  const h = await harness()
+  followFocus(h.ctx)
+  h.ctx.store.dispatch({ type: "focus", findingId: "big" })
+  assert.deepEqual(h.ctx.view.expanded, ["big"])
+  assert.equal(selectedId(h), "big")
+  assert.equal(rowsOf(h.ctx.store.get(), h.ctx.view).length, 5)
+  await h.press("b")
+  assert.deepEqual(h.ctx.view.expanded, [])
+})
+
+test("agent focus keeps a filter that still shows the finding", async () => {
+  const h = await harness()
+  followFocus(h.ctx)
+  await h.press("/")
+  await h.type("a")
+  await h.press("enter")
+  h.ctx.store.dispatch({ type: "focus", findingId: "gamma" })
+  assert.equal(h.ctx.view.filter.text, "a")
+  assert.equal(selectedId(h), "gamma")
+  h.ctx.store.dispatch({ type: "focus", findingId: "lonely" })
+  assert.equal(h.ctx.view.filter.text, "", "lonely is in another group")
+  assert.equal(selectedId(h), "lonely")
+})
+
+test("n toggles agent notes; ]n and [n jump across panels to noted findings", async () => {
+  const h = await harness()
+  h.ctx.store.dispatch(note("n1", "delta", "agent"))
+  h.ctx.store.dispatch(note("n2", "big", "user"))
+  h.ctx.store.dispatch(note("n3", "knot", "agent"))
+  await h.press("]", "n")
+  assert.equal(selectedId(h), "delta")
+  assert.equal(h.ctx.view.agentNotesShown, true, "n after ] jumps and does not toggle")
+  await h.press("]", "n")
+  assert.equal(selectedId(h), "big")
+  assert.equal(h.ctx.view.previewScroll, 0)
+  await h.press("]", "n")
+  assert.equal(selectedId(h), "knot")
+  await h.press("]", "n")
+  assert.equal(selectedId(h), "knot")
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "no later note")
+  await h.press("n")
+  assert.equal(h.ctx.view.agentNotesShown, false)
+  await h.press("[", "n")
+  assert.equal(selectedId(h), "big", "hidden agent notes are skipped")
+  await h.press("[", "n")
+  assert.equal(selectedId(h), "big")
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "no earlier note")
+})
+
+test("] alone still scrolls the preview, and a key after it runs on its own", async () => {
+  const h = await harness()
+  await h.press("]")
+  assert.equal(h.ctx.view.previewScroll, 8)
+  await h.press("j")
+  assert.equal(cursor(h), 1)
+  assert.equal(h.ctx.view.keyPrefix, undefined)
+  await h.press("]", "n")
+  assert.equal(h.ctx.view.agentNotesShown, false, "no notes: ]n is off, so ] does not wait and n toggles")
+  assert.equal(selectedId(h), "beta")
+})
+
+test("help shows ]n and [n only when a noted finding exists", async () => {
+  const h = await harness()
+  const ids = () => helpEntries(h.ctx).map((e) => e.id)
+  assert.ok(!ids().includes("note.next"))
+  h.ctx.store.dispatch(note("n1", "alpha", "agent"))
+  assert.deepEqual(helpEntries(h.ctx).find((e) => e.id === "note.next")?.keys, ["]n"])
+})
+
+const branch: AuditSummary = { base: "main", verdict: "fail", changedFiles: 2, introduced: ["beta", "small"] }
+
+test("audit: the list starts with what the branch introduced; i shows inherited too", async () => {
+  const h = await harness({ audit: branch })
+  const ids = () => rowsOf(h.ctx.store.get(), h.ctx.view).map((r) => r.finding.id)
+  assert.deepEqual(ids(), ["beta"])
+  await h.press("i")
+  assert.deepEqual(ids(), ["alpha", "beta", "gamma", "delta", "epsilon"])
+  assert.equal(selectedId(h), "alpha")
+  await h.press("G", "i")
+  assert.equal(selectedId(h), "beta", "the cursor clamps onto what is left")
+  await h.press("2")
+  assert.deepEqual(ids(), ["small"])
+})
+
+test("audit: an agent focusing an inherited finding turns introduced-only off", async () => {
+  const h = await harness({ audit: branch })
+  followFocus(h.ctx)
+  h.ctx.store.dispatch({ type: "focus", findingId: "gamma" })
+  assert.equal(selectedId(h), "gamma")
+  assert.equal(h.ctx.view.introducedOnly, false)
+})
+
+test("i and d exist only in a branch review", async () => {
+  const h = await harness()
+  const ids = helpEntries(h.ctx).map((e) => e.id)
+  assert.ok(!ids.includes("audit.introduced-only") && !ids.includes("finding.diff"))
+  await h.press("i")
+  assert.equal(rowsOf(h.ctx.store.get(), h.ctx.view).length, 5, "without an audit i does nothing")
+  const a = await harness({ audit: branch })
+  const auditIds = helpEntries(a.ctx).map((e) => e.id)
+  assert.ok(auditIds.includes("audit.introduced-only") && auditIds.includes("finding.diff"))
+})
+
+test("d opens hunk in a Rex split beside Vallow, else git diff in the pager", async () => {
+  const saved = process.env["REX_BLOCK"]
+  process.env["REX_BLOCK"] = "block:test"
+  try {
+    const h = await harness({ audit: branch, record: true })
+    await h.press("d")
+    assert.deepEqual(h.launches, [
+      {
+        argv: ["rex", "split", "-b", "block:test", "--split=right", "-c", h.root, "--", "hunk", "diff", "main", "--", "a.ts"],
+        takesTerminal: false,
+        cwd: h.root,
+      },
+    ])
+  } finally {
+    if (saved === undefined) delete process.env["REX_BLOCK"]
+    else process.env["REX_BLOCK"] = saved
+  }
+  assert.deepEqual(diffLaunch({ PAGER: "less" }, "/p", "main", "src/a.ts"), {
+    argv: ["sh", "-c", 'git --no-pager diff --color=always "$1" -- "$2" | less -R', "sh", "main", "src/a.ts"],
+    takesTerminal: true,
+  })
+  assert.equal(diffLaunch({ PAGER: "bat" }, "/p", "main", "a.ts").argv[2], 'git --no-pager diff --color=always "$1" -- "$2" | bat')
+})
+
+test("p hands the selected finding to pi; P hands every listed one in one prompt", async () => {
+  const h = await harness()
+  const calls: string[][] = []
+  let inRex = true
+  h.ctx.delegate = async (ids) => (calls.push(ids), inRex ? { pane: "block:pi" } : { pane: null, prompt: `fix ${ids.join(" ")}` })
+  await h.press("j", "p")
+  assert.deepEqual(calls, [["beta"]])
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "pi is working on 1 finding")
+  await h.press("2", "space", "P")
+  assert.deepEqual(calls[1], ["big", "small"], "a clone's location rows count once")
+  await h.press("1", "/")
+  await h.type("ta")
+  await h.press("enter")
+  inRex = false
+  await h.press("P")
+  assert.deepEqual(calls[2], ["beta", "delta"], "P follows the filter")
+  assert.deepEqual(h.copied(), ["fix beta delta"])
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "not in Rex: copied the prompt for 2 findings")
+})
+
+test("p and P skip findings pi is still working on, not settled ones", async () => {
+  const h = await harness()
+  const calls: string[][] = []
+  h.ctx.delegate = async (ids) => (calls.push(ids), { pane: "block:pi" })
+  const open = { id: "d-1", findingIds: ["alpha"], agent: "pi", pane: "block:pi", startedAt: 1 }
+  h.ctx.store.dispatch({ type: "delegated", delegation: open })
+  await h.press("p")
+  assert.deepEqual(calls, [])
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "pi is already on it")
+  await h.press("P")
+  assert.deepEqual(calls, [["beta", "gamma", "delta", "epsilon"]])
+  h.ctx.store.dispatch({ type: "delegation-settled", id: "d-1", at: 2 })
+  await h.press("p")
+  assert.deepEqual(calls[1], ["alpha"], "a settled delegation that left alpha in place can be retried")
+})
+
+test("p and P are off until a delegate is wired", async () => {
+  const h = await harness()
+  assert.ok(!helpEntries(h.ctx).some((e) => e.id === "finding.delegate" || e.id === "list.delegate"))
+  h.ctx.delegate = async () => ({ pane: "x" })
+  assert.ok(helpEntries(h.ctx).some((e) => e.id === "finding.delegate"))
+})
+
+test("c compares two copies of a clone; . and , step through the pairs", async () => {
+  const h = await harness()
+  const pair = () => comparedCopies(h.ctx.store.get(), h.ctx.view)?.map((l) => l.path).join("↔")
+  await h.press("2", "c")
+  assert.equal(pair(), "a.ts↔b.ts")
+  await h.press(".")
+  assert.equal(pair(), "a.ts↔c.ts")
+  await h.press(".", ".")
+  assert.equal(pair(), "a.ts↔b.ts", "three copies make three pairs, then it wraps")
+  await h.press(",")
+  assert.equal(pair(), "b.ts↔c.ts")
+  await h.press("j")
+  assert.equal(selectedId(h), "small")
+  assert.equal(pair(), undefined, "another clone shows its code")
+  await h.press("c")
+  assert.equal(pair(), "a.ts↔b.ts")
+  assert.ok(!helpEntries(h.ctx).some((e) => e.id === "compare.next"), "two copies have one pair")
+  await h.press("c")
+  assert.equal(pair(), undefined)
+  await h.press("1")
+  assert.ok(!helpEntries(h.ctx).some((e) => e.id === "clone.compare"), "c is for clones only")
 })
 
 test("user keybindings replace a command's keys and take them from defaults", async () => {

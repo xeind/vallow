@@ -52,7 +52,20 @@ export interface ViewState {
   suppressed: readonly SuppressEdit[]
   /** Re-run when a file under the root changes. */
   watching: boolean
+  /** Draw notes an agent wrote; the user's own notes always show. */
+  agentNotesShown: boolean
+  /** In a branch review (Session.result.audit), list only what the branch introduced. */
+  introducedOnly: boolean
+  /** The preview compares two copies of this clone; pair indexes pairsOf(copies). */
+  compare?: { findingId: string; pair: number }
+  /** Where the user was before an agent moved the focus; b returns there. */
+  beforeFocus?: Place
+  /** First key of a two-key sequence ("]" of "] n"), waiting for the second. */
+  keyPrefix?: string
 }
+
+/** The part of ViewState that says where the user is looking. */
+export type Place = Pick<ViewState, "panel" | "panels" | "expanded" | "filter">
 
 export function initialView(): ViewState {
   const panel = (): PanelView => ({ group: 0, cursor: 0, offset: 0 })
@@ -65,6 +78,8 @@ export function initialView(): ViewState {
     toasts: [],
     suppressed: [],
     watching: false,
+    agentNotesShown: true,
+    introducedOnly: true,
   }
 }
 
@@ -132,9 +147,11 @@ export function rowsOf(s: Session, v: ViewState, panel: Panel = v.panel): Row[] 
   const group = groups[Math.min(v.panels[panel].group, groups.length - 1)]
   if (!group) return []
   const query = panel === v.panel ? v.filter.text.toLowerCase() : ""
+  const introduced = v.introducedOnly && s.result?.audit ? new Set(s.result.audit.introduced) : undefined
   const rows: Row[] = []
   for (const f of group.findings) {
     if (query && !searchText(f).includes(query)) continue
+    if (introduced && !introduced.has(f.id)) continue
     rows.push({ finding: f, at: f.at, depth: 0 })
     if (f.type === "clone" && (query || v.expanded.includes(f.id))) {
       for (const at of f.instances) rows.push({ finding: f, at, depth: 1 })
@@ -151,4 +168,21 @@ export function selectedIndex(s: Session, v: ViewState, panel: Panel = v.panel):
 
 export function selectedRow(s: Session, v: ViewState): Row | undefined {
   return rowsOf(s, v)[selectedIndex(s, v)]
+}
+
+/** Every pair of n copies in order: (0,1), (0,2), …, (1,2), … */
+export function pairsOf(n: number): Array<[number, number]> {
+  const pairs: Array<[number, number]> = []
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) pairs.push([a, b])
+  return pairs
+}
+
+/** The two copies the preview compares, or undefined when it shows code. */
+export function comparedCopies(s: Session, v: ViewState): [Location, Location] | undefined {
+  const f = selectedRow(s, v)?.finding
+  if (f?.type !== "clone" || v.compare?.findingId !== f.id) return undefined
+  const pair = pairsOf(f.instances.length)[v.compare.pair]
+  const a = pair && f.instances[pair[0]]
+  const b = pair && f.instances[pair[1]]
+  return a && b ? [a, b] : undefined
 }

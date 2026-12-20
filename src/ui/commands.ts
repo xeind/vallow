@@ -7,18 +7,23 @@ import { relative, resolve } from "node:path"
 import type { Key } from "tui"
 import { rerun } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
-import type { Engine, Location, Panel } from "../core/types.ts"
-import { editorLaunch } from "./flows/editor.ts"
+import { panelOf, type Engine, type Location, type Panel } from "../core/types.ts"
+import type { Launch } from "../session/delegate.ts"
+import { diffLaunch } from "./flows/diff.ts"
+import { editorLaunch, type EditorLaunch } from "./flows/editor.ts"
 import { suppressEdit } from "../engines/suppress.ts"
 import { removeSuppression, writeSuppression } from "./flows/suppress.ts"
 import { watchTree } from "./flows/watch.ts"
-import { isText, keyLabel, matchesKey } from "./keys.ts"
+import { isText, keyLabel, matchesKey, steps } from "./keys.ts"
 import {
   PANELS,
+  comparedCopies,
   groupsOf,
+  pairsOf,
   rowsOf,
   selectedIndex,
   selectedRow,
+  type Place,
   type Toast,
   type ViewState,
 } from "./state.ts"
@@ -45,6 +50,14 @@ export interface Ctx {
   args?: string[]
   /** The table in effect, after user keybindings; `commands` when absent. */
   commands?: readonly Command[]
+  /**
+   * Hands findings to a coding agent (agent-api's delegate): opens it beside
+   * Vallow and returns its pane, or returns the prompt outside Rex. p and P
+   * are off without it.
+   */
+  delegate?: (findingIds: string[]) => Promise<Launch>
+  /** Runs an editor, diff or pager; `launch` when absent. Tests record the command instead. */
+  launch?: (l: EditorLaunch, cwd: string) => Promise<Error | undefined>
 }
 
 /** Where keys go: an open filter, overlay or menu takes them before the panels. */
@@ -156,6 +169,24 @@ function toggleFold(ctx: Ctx): void {
   clampCursor(ctx)
 }
 
+function toggleCompare(ctx: Ctx): void {
+  const f = selectedClone(ctx)
+  if (!f) return
+  const on = ctx.view.compare?.findingId === f.id
+  update(ctx, (v) => ({ ...v, compare: on ? undefined : { findingId: f.id, pair: 0 }, previewScroll: 0 }))
+}
+
+const comparing = (ctx: Ctx) => comparedCopies(ctx.store.get(), ctx.view) !== undefined
+
+/** Steps to the next or previous pair of copies, wrapping; only clones with 3+ copies have more than one. */
+function stepPair(ctx: Ctx, delta: number): void {
+  const f = selectedClone(ctx)
+  const cmp = ctx.view.compare
+  if (!f || !cmp) return
+  const n = pairsOf(f.instances.length).length
+  update(ctx, (v) => ({ ...v, compare: { ...cmp, pair: (cmp.pair + delta + n) % n }, previewScroll: 0 }))
+}
+
 function scrollPreview(ctx: Ctx, delta: number): void {
   const row = selectedRow(ctx.store.get(), ctx.view)
   if (!row) return
@@ -184,24 +215,63 @@ export async function runEngine(ctx: Ctx): Promise<void> {
   toast(ctx, `refreshed in ${s.run.durationMs}ms${delta}`, after < (before ?? after) ? "success" : "info")
 }
 
-async function openSelected(ctx: Ctx): Promise<void> {
-  const row = selectedRow(ctx.store.get(), ctx.view)
-  if (!row) return
-  const { argv, takesTerminal } = editorLaunch(process.env["EDITOR"] ?? "vi", absPath(ctx, row.at), row.at.line)
-  const [program, ...args] = argv
-  if (!takesTerminal) {
-    const child = spawn(program, args, { detached: true, stdio: "ignore" })
-    child.on("error", (e) => toast(ctx, `editor: ${e.message}`, "error"))
-    child.unref()
-    return
+/** Starts a program in `cwd`: detached, or with the terminal handed over until it exits. */
+export async function launch(ctx: Ctx, l: EditorLaunch, cwd: string): Promise<Error | undefined> {
+  const [program, ...args] = l.argv
+  if (!l.takesTerminal) {
+    const child = spawn(program, args, { cwd, detached: true, stdio: "ignore" })
+    return new Promise((done) => {
+      child.on("error", done)
+      child.on("spawn", () => (child.unref(), done(undefined)))
+    })
   }
   let error: Error | undefined
   await ctx.app.handOff(() => {
-    error = spawnSync(program, args, { stdio: "inherit" }).error
+    error = spawnSync(program, args, { cwd, stdio: "inherit" }).error
   })
+  return error
+}
+
+const launchOf = (ctx: Ctx) => ctx.launch ?? ((l: EditorLaunch, cwd: string) => launch(ctx, l, cwd))
+
+async function openSelected(ctx: Ctx): Promise<void> {
+  const row = selectedRow(ctx.store.get(), ctx.view)
+  if (!row) return
+  const l = editorLaunch(process.env["EDITOR"] ?? "vi", absPath(ctx, row.at), row.at.line)
+  const error = await launchOf(ctx)(l, ctx.store.get().root)
   if (error) return toast(ctx, `editor: ${error.message}`, "error")
-  // The user just left their editor: check their fix.
-  await runEngine(ctx)
+  // The user just left a terminal editor: check their fix.
+  if (l.takesTerminal) await runEngine(ctx)
+}
+
+async function delegateFindings(ctx: Ctx, ids: string[]): Promise<void> {
+  if (!ctx.delegate || ids.length === 0) return
+  // A second pi on a finding the first is still fixing would fight over the same lines.
+  const working = new Set(ctx.store.get().delegations.filter((d) => !d.outcome).flatMap((d) => d.findingIds))
+  const fresh = ids.filter((id) => !working.has(id))
+  if (fresh.length === 0) return toast(ctx, ids.length === 1 ? "pi is already on it" : "pi is already on all of them")
+  ids = fresh
+  const what = ids.length === 1 ? "1 finding" : `${ids.length} findings`
+  const r = await ctx.delegate(ids)
+  if (r.pane !== null) return toast(ctx, `pi is working on ${what}`)
+  ctx.app.copy(r.prompt)
+  toast(ctx, `not in Rex: copied the prompt for ${what}`)
+}
+
+/** Every finding the focused list shows now, once each: what P hands over. */
+function listedIds(ctx: Ctx): string[] {
+  return [...new Set(rowsOf(ctx.store.get(), ctx.view).map((r) => r.finding.id))]
+}
+
+async function diffSelected(ctx: Ctx): Promise<void> {
+  const s = ctx.store.get()
+  const row = selectedRow(s, ctx.view)
+  const base = s.result?.audit?.base
+  if (!row || !base) return
+  const path = relative(s.root, absPath(ctx, row.at))
+  const env = { REX_BLOCK: process.env["REX_BLOCK"], PAGER: process.env["PAGER"] }
+  const error = await launchOf(ctx)(diffLaunch(env, s.root, base, path), s.root)
+  if (error) toast(ctx, `diff: ${error.message}`, "error")
 }
 
 async function suppressSelected(ctx: Ctx): Promise<void> {
@@ -269,6 +339,92 @@ export function stopWatch(ctx: Ctx): void {
   update(ctx, (v) => ({ ...v, watching: false }))
 }
 
+/**
+ * Shows a finding: its panel, its group and its row. The filter stays only
+ * when it still shows the finding. False when the finding is not in the result.
+ */
+function reveal(ctx: Ctx, findingId: string): boolean {
+  const s = ctx.store.get()
+  const f = s.result?.findings.find((x) => x.id === findingId)
+  if (!f) return false
+  const panel = panelOf(f)
+  const group = groupsOf(s, panel).findIndex((g) => g.findings.some((x) => x.id === findingId))
+  if (group < 0) return false
+  const v = ctx.view
+  const at = (view: ViewState) => rowsOf(s, view).findIndex((r) => r.finding.id === findingId && r.depth === 0)
+  const cur = v.panels[panel]
+  let next: ViewState = {
+    ...v,
+    panel,
+    // An agent talking about a clone means its copies: show them.
+    expanded: f.type === "clone" && !v.expanded.includes(f.id) ? [...v.expanded, f.id] : v.expanded,
+    overlay: v.overlay === "menu" ? undefined : v.overlay,
+    panels: { ...v.panels, [panel]: group === cur.group ? cur : { group, cursor: 0, offset: 0 } },
+  }
+  if (panel !== v.panel || at(next) < 0) next = { ...next, filter: { text: "", editing: false } }
+  // An inherited finding is hidden while the list shows only what the branch introduced.
+  if (at(next) < 0) next = { ...next, introducedOnly: false }
+  ctx.setView(next)
+  moveTo(ctx, at(next))
+  return true
+}
+
+/** Ids of findings with a note the user can see, in panel, group and list order. */
+function notedOrder(ctx: Ctx): { order: string[]; noted: Set<string> } {
+  const s = ctx.store.get()
+  const noted = new Set(
+    s.notes.filter((n) => n.author === "user" || ctx.view.agentNotesShown).map((n) => n.findingId),
+  )
+  const order = PANELS.flatMap((p) => groupsOf(s, p).flatMap((g) => g.findings.map((f) => f.id)))
+  return { order, noted }
+}
+
+const hasNotes = (ctx: Ctx) => {
+  const { order, noted } = notedOrder(ctx)
+  return order.some((id) => noted.has(id))
+}
+
+function jumpNote(ctx: Ctx, delta: 1 | -1): void {
+  const { order, noted } = notedOrder(ctx)
+  const here = selectedRow(ctx.store.get(), ctx.view)?.finding.id
+  let i = here === undefined ? -1 : order.indexOf(here)
+  if (i < 0 && delta < 0) i = order.length
+  for (i += delta; i >= 0 && i < order.length; i += delta) {
+    const id = order[i]
+    if (id !== undefined && noted.has(id)) {
+      reveal(ctx, id)
+      return
+    }
+  }
+  toast(ctx, delta > 0 ? "no later note" : "no earlier note")
+}
+
+function placeOf(v: ViewState): Place {
+  return { panel: v.panel, panels: v.panels, expanded: v.expanded, filter: { ...v.filter, editing: false } }
+}
+
+function goBack(ctx: Ctx): void {
+  const place = ctx.view.beforeFocus
+  if (!place) return
+  update(ctx, (v) => ({ ...v, ...place, beforeFocus: undefined, previewScroll: 0 }))
+}
+
+/**
+ * Moves the view to Session.focus whenever a client (an agent, the session
+ * CLI) changes it. The first agent move saves the user's place for b.
+ * Returns the function that stops following.
+ */
+export function followFocus(ctx: Ctx): () => void {
+  let last = ctx.store.get().focus
+  return ctx.store.subscribe((s) => {
+    if (s.focus === last) return
+    last = s.focus
+    if (s.focus === undefined) return
+    const before = ctx.view.beforeFocus ?? placeOf(ctx.view)
+    if (reveal(ctx, s.focus)) update(ctx, (v) => ({ ...v, beforeFocus: before }))
+  })
+}
+
 function closeMenu(ctx: Ctx): void {
   update(ctx, (v) => ({ ...v, overlay: undefined }))
 }
@@ -279,6 +435,7 @@ function setFilter(ctx: Ctx, text: string, editing: boolean): void {
 }
 
 const N: readonly Mode[] = ["normal"]
+const inAudit = (ctx: Ctx) => ctx.store.get().result?.audit !== undefined
 const notRunning = (ctx: Ctx) => ctx.store.get().run.state !== "running"
 
 export const commands: readonly Command[] = [
@@ -313,10 +470,53 @@ export const commands: readonly Command[] = [
     enabled: (c) => selectedClone(c) !== undefined,
     run: toggleFold,
   },
+  {
+    id: "clone.compare",
+    keys: ["c"],
+    label: (c) => (comparing(c) ? "show code" : "compare copies"),
+    group: "Finding",
+    modes: N,
+    enabled: (c) => selectedClone(c) !== undefined,
+    run: toggleCompare,
+  },
+  { id: "compare.next", keys: ["."], label: "next pair of copies", group: "Finding", modes: N, enabled: (c) => comparing(c) && (selectedClone(c)?.instances.length ?? 0) > 2, run: (c) => stepPair(c, 1) },
+  { id: "compare.previous", keys: [","], label: "previous pair of copies", group: "Finding", modes: N, enabled: (c) => comparing(c) && (selectedClone(c)?.instances.length ?? 0) > 2, run: (c) => stepPair(c, -1) },
   { id: "menu.open", keys: ["a"], label: "actions", group: "Finding", modes: N, footer: 3, enabled: hasSelection, run: (c) => update(c, (v) => ({ ...v, overlay: "menu" })) },
   { id: "finding.suppress", keys: ["s"], label: "suppress", group: "Finding", modes: N, enabled: hasSelection, run: suppressSelected },
+  { id: "focus.back", keys: ["b"], label: "back to my place", group: "Move", modes: N, footer: 0, enabled: (c) => c.view.beforeFocus !== undefined, run: goBack },
+  { id: "note.next", keys: ["] n"], label: "next note", group: "Move", modes: N, enabled: hasNotes, run: (c) => jumpNote(c, 1) },
+  { id: "note.previous", keys: ["[ n"], label: "previous note", group: "Move", modes: N, enabled: hasNotes, run: (c) => jumpNote(c, -1) },
+  { id: "notes.toggle", keys: ["n"], label: (c) => (c.view.agentNotesShown ? "hide agent notes" : "show agent notes"), group: "View", modes: N, enabled: always, run: (c) => update(c, (v) => ({ ...v, agentNotesShown: !v.agentNotesShown })) },
   { id: "suppress.undo", keys: ["u"], label: "undo suppress", group: "Finding", modes: N, enabled: (c) => c.view.suppressed.length > 0, run: undoSuppress },
   { id: "finding.copy", keys: ["y"], label: "copy path:line", group: "Finding", modes: N, enabled: hasSelection, run: copySelected },
+  {
+    id: "finding.delegate",
+    keys: ["p"],
+    label: "fix with pi",
+    group: "Finding",
+    modes: N,
+    enabled: (c) => c.delegate !== undefined && hasSelection(c),
+    run: (c) => delegateFindings(c, [selectedRow(c.store.get(), c.view)?.finding.id ?? ""].filter(Boolean)),
+  },
+  {
+    id: "list.delegate",
+    keys: ["P"],
+    label: "fix every listed finding with pi",
+    group: "Finding",
+    modes: N,
+    enabled: (c) => c.delegate !== undefined && hasSelection(c),
+    run: (c) => delegateFindings(c, listedIds(c)),
+  },
+  { id: "finding.diff", keys: ["d"], label: "branch diff of this file", group: "Finding", modes: N, enabled: (c) => inAudit(c) && hasSelection(c), run: diffSelected },
+  {
+    id: "audit.introduced-only",
+    keys: ["i"],
+    label: (c) => (c.view.introducedOnly ? "show inherited too" : "introduced only"),
+    group: "View",
+    modes: N,
+    enabled: inAudit,
+    run: (c) => (update(c, (v) => ({ ...v, introducedOnly: !v.introducedOnly })), clampCursor(c)),
+  },
 
   // The action menu: its keys only, and any other key closes it (handleKey).
   { id: "menu.suppress", keys: ["s"], label: "suppress", group: "Finding", modes: ["menu"], footer: 1, enabled: always, run: (c) => (closeMenu(c), suppressSelected(c)) },
@@ -350,7 +550,34 @@ export function labelOf(cmd: Command, ctx: Ctx): string {
 /** The command a key runs now, or undefined. */
 export function commandFor(key: Key, ctx: Ctx): Command | undefined {
   const mode = modeOf(ctx.view)
-  return tableOf(ctx).find((c) => c.modes.includes(mode) && c.keys.some((k) => matchesKey(key, k)) && c.enabled(ctx))
+  const prefix = ctx.view.keyPrefix
+  const hit = (k: string) => {
+    const [first = "", second, ...rest] = steps(k)
+    if (rest.length) return false
+    if (prefix === undefined) return second === undefined && matchesKey(key, first)
+    return first === prefix && second !== undefined && matchesKey(key, second)
+  }
+  return tableOf(ctx).find((c) => c.modes.includes(mode) && c.keys.some(hit) && c.enabled(ctx))
+}
+
+/** The first key of an enabled two-key sequence that this key starts. */
+function sequenceStart(key: Key, ctx: Ctx): string | undefined {
+  const mode = modeOf(ctx.view)
+  for (const c of tableOf(ctx)) {
+    if (!c.modes.includes(mode) || !c.enabled(ctx)) continue
+    for (const k of c.keys) {
+      const [first = "", second] = steps(k)
+      if (second !== undefined && matchesKey(key, first)) return first
+    }
+  }
+  return undefined
+}
+
+function runCommand(cmd: Command, ctx: Ctx): { handled: boolean; done: Promise<void> } {
+  const done = Promise.resolve()
+    .then(() => cmd.run(ctx))
+    .catch((e: unknown) => toast(ctx, `${cmd.id}: ${e instanceof Error ? e.message : String(e)}`, "error"))
+  return { handled: true, done }
 }
 
 /**
@@ -359,9 +586,19 @@ export function commandFor(key: Key, ctx: Ctx): Command | undefined {
  */
 export function dispatchKey(key: Key, ctx: Ctx): { handled: boolean; done: Promise<void> } {
   if (key.event === "release") return { handled: false, done: Promise.resolve() }
+  if (ctx.view.keyPrefix !== undefined) {
+    // The second key of a sequence; a key that ends none is handled on its own.
+    const second = commandFor(key, ctx)
+    update(ctx, (v) => ({ ...v, keyPrefix: undefined }))
+    if (second) return runCommand(second, ctx)
+  }
   const cmd = commandFor(key, ctx)
   const mode = modeOf(ctx.view)
+  // A key like ] runs its own command at once and also starts "] n".
+  const prefix = sequenceStart(key, ctx)
+  if (prefix !== undefined) update(ctx, (v) => ({ ...v, keyPrefix: prefix }))
   if (!cmd) {
+    if (prefix !== undefined) return { handled: true, done: Promise.resolve() }
     if (mode === "filter" && isText(key)) {
       setFilter(ctx, ctx.view.filter.text + key.text, true)
       return { handled: true, done: Promise.resolve() }
@@ -370,10 +607,7 @@ export function dispatchKey(key: Key, ctx: Ctx): { handled: boolean; done: Promi
     if (mode === "menu") closeMenu(ctx)
     return { handled: mode !== "normal", done: Promise.resolve() }
   }
-  const done = Promise.resolve()
-    .then(() => cmd.run(ctx))
-    .catch((e: unknown) => toast(ctx, `${cmd.id}: ${e instanceof Error ? e.message : String(e)}`, "error"))
-  return { handled: true, done }
+  return runCommand(cmd, ctx)
 }
 
 export function handleKey(key: Key, ctx: Ctx): boolean {
