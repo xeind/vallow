@@ -4,7 +4,7 @@
 // the files beside this one and take text, so tests feed them saved JSON.
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
-import type { Engine, Finding, FlagFinding, RunOptions } from "../core/types.ts"
+import type { Engine, Finding, FlagFinding, RunOptions, RunResult } from "../core/types.ts"
 import { parseAudit } from "./audit.ts"
 import { ENGINE, parseReport } from "./convert.ts"
 import { issueType, parseExplanation } from "./explain.ts"
@@ -13,7 +13,7 @@ import { parseInspection } from "./inspect.ts"
 import { runFallow } from "./run.ts"
 import { suppressEdit } from "./suppress.ts"
 import { parseTrace, traceArgs } from "./trace.ts"
-import type { AuditResult, Explanation, Inspection, SuppressResult, Trace, TraceTarget, VersionCheck } from "./types.ts"
+import type { Explanation, Inspection, SuppressResult, Trace, TraceTarget, VersionCheck } from "./types.ts"
 import { checkVersion, supports } from "./version.ts"
 
 export { parseReport } from "./convert.ts"
@@ -30,7 +30,7 @@ export interface FallowEngine extends Engine {
   suppress(root: string, finding: Finding): Promise<SuppressResult>
   /** fallow's explanation of a rule, cached per rule. Undefined when fallow has none. */
   explain(rule: string): Promise<Explanation | undefined>
-  audit(root: string, opts: AuditOptions): Promise<AuditResult>
+  audit(root: string, opts: AuditOptions): Promise<RunResult>
   flags(root: string, opts: RunOptions): Promise<FlagFinding[]>
   trace(root: string, target: TraceTarget, opts?: Pick<RunOptions, "signal">): Promise<Trace>
   /** `file` is relative to `root`. */

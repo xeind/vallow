@@ -96,6 +96,7 @@ export function complexity(v: unknown): Finding {
   const o = obj(v)
   const path = str(o["path"])
   const symbol = str(o["name"])
+  const severity = str(o["severity"])
   return {
     id: findingId([ENGINE, "complexity", path, symbol]),
     engine: ENGINE,
@@ -107,6 +108,7 @@ export function complexity(v: unknown): Finding {
     cognitive: num(o["cognitive"]),
     lineCount: num(o["line_count"]),
     exceeded: str(o["exceeded"]),
+    ...(severity ? { severity } : {}),
   }
 }
 

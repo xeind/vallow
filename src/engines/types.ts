@@ -1,7 +1,7 @@
 // Shapes the fallow engine returns beyond core's Finding and RunResult.
 // Proposed to core in docs/v2/REQUESTS.md; they move to src/core/types.ts if
 // core accepts them.
-import type { Finding, RunResult } from "../core/types.ts"
+import type { Finding } from "../core/types.ts"
 
 export interface VersionCheck {
   /** "3.33.1", or "" when `fallow --version` printed nothing readable. */
@@ -29,15 +29,6 @@ export interface Explanation {
   example: string
   howToFix: string
   docs: string
-}
-
-export interface AuditResult extends RunResult {
-  base: string
-  /** "pass", "warn" or "fail". */
-  verdict: string
-  changedFiles: number
-  /** Ids of the findings this branch introduced; the rest were already there. */
-  introduced: string[]
 }
 
 export interface ExportTrace {

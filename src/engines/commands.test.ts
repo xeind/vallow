@@ -6,7 +6,7 @@
 //   fixture-health/ fallow --score (health-*.json), audit --base b9ebb20~1 (audit-*.json)
 //   flags-*.json    a two-file scratch project with two env-var flags, flags --retirement
 import assert from "node:assert/strict"
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -27,7 +27,9 @@ const fixtureText = (name: string): string => readFileSync(`${here}testdata/${na
 
 const nvim = new URL("../../../vallow.nvim/tests/", import.meta.url).pathname
 const hasFallow = spawnSync("fallow", ["--version"]).status === 0
+const hasNvim = existsSync(`${nvim}fixture`)
 const live = { skip: !hasFallow && "fallow not on PATH" }
+const liveProject = { skip: (!hasFallow && "fallow not on PATH") || (!hasNvim && "../vallow.nvim not found") }
 
 function count(findings: Finding[], type: Finding["type"]): number {
   return findings.filter((f) => f.type === type).length
@@ -62,6 +64,18 @@ test("health-3.33.1.json: dead code, a clone and four complexity findings", () =
   assert.equal(count(r.findings, "dead-code"), 2)
   assert.equal(count(r.findings, "clone"), 1)
   assert.equal(count(r.findings, "complexity"), 4)
+})
+
+test("health-3.33.1.json: complexity findings carry fallow's severity", () => {
+  const cx = parseReport(fixtureText("health-3.33.1.json")).findings.flatMap((f) => (f.type === "complexity" ? [[f.symbol, f.severity]] : []))
+  assert.deepEqual(cx, [["classify", "critical"], ["formatReportOne", "high"], ["formatReportThree", "high"], ["formatReportTwo", "high"]])
+})
+
+test("severity: absent from the report means absent on the finding", () => {
+  const raw = JSON.parse(fixtureText("health-3.33.1.json"))
+  delete raw.health.findings[0].severity
+  const f = parseReport(JSON.stringify(raw)).findings.find((x) => x.type === "complexity")
+  assert.ok(f?.type === "complexity" && !("severity" in f))
 })
 
 // --- suppress
@@ -166,15 +180,16 @@ test("explain: the engine asks fallow once per rule and never for hotspots", asy
 
 test("audit-3.33.1.json: seven findings, all introduced by the branch", () => {
   const a = parseAudit(fixtureText("audit-3.33.1.json"))
-  assert.equal(a.verdict, "fail")
-  assert.equal(a.base, "b9ebb20~1")
+  assert.ok(a.audit)
+  assert.equal(a.audit.verdict, "fail")
+  assert.equal(a.audit.base, "b9ebb20~1")
   assert.equal(a.engineVersion, "3.33.1")
-  assert.equal(a.changedFiles, 49)
+  assert.equal(a.audit.changedFiles, 49)
   assert.deepEqual([count(a.findings, "dead-code"), count(a.findings, "clone"), count(a.findings, "complexity")], [2, 1, 4])
-  assert.equal(a.introduced.length, 7)
+  assert.equal(a.audit.introduced.length, 7)
   const ids = new Set(a.findings.map((f) => f.id))
   assert.equal(ids.size, 7)
-  assert.ok(a.introduced.every((id) => ids.has(id)))
+  assert.ok(a.audit.introduced.every((id) => ids.has(id)))
 })
 
 test("audit: only items marked introduced are listed", () => {
@@ -183,7 +198,7 @@ test("audit: only items marked introduced are listed", () => {
   raw.complexity.findings[0].introduced = false
   const a = parseAudit(JSON.stringify(raw))
   assert.equal(a.findings.length, 7)
-  assert.equal(a.introduced.length, 5)
+  assert.equal(a.audit?.introduced.length, 5)
 })
 
 // --- flags
@@ -280,7 +295,7 @@ test("live: version", live, async () => {
   assert.match(v.version, /^\d+\.\d+\.\d+$/)
 })
 
-test("live: run counts on both vallow.nvim fixtures", live, async () => {
+test("live: run counts on both vallow.nvim fixtures", liveProject, async () => {
   const engine = fallowEngine()
   const a = await engine.run(`${nvim}fixture`, { args: [] })
   assert.deepEqual([count(a.findings, "dead-code"), count(a.findings, "clone"), count(a.findings, "complexity")], [4, 0, 0])
@@ -288,7 +303,7 @@ test("live: run counts on both vallow.nvim fixtures", live, async () => {
   assert.deepEqual([count(b.findings, "dead-code"), count(b.findings, "clone"), count(b.findings, "complexity")], [2, 1, 4])
 })
 
-test("live: explain, trace and inspect on fixture/", live, async () => {
+test("live: explain, trace and inspect on fixture/", liveProject, async () => {
   const engine = fallowEngine()
   const root = `${nvim}fixture`
   assert.equal((await engine.explain("unused-exports"))?.id, "fallow/unused-export")
@@ -303,14 +318,14 @@ test("live: explain, trace and inspect on fixture/", live, async () => {
   assert.equal(i.findings.length, 2)
 })
 
-test("live: flags on fixture-health find none", live, async () => {
+test("live: flags on fixture-health find none", liveProject, async () => {
   assert.deepEqual(await fallowEngine().flags(`${nvim}fixture-health`, { args: [] }), [])
 })
 
 const hasBase = spawnSync("git", ["-C", nvim, "rev-parse", "--verify", "--quiet", "b9ebb20~1"]).status === 0
-test("live: audit marks seven findings as introduced", { skip: (!hasFallow && "fallow not on PATH") || (!hasBase && "base commit not in vallow.nvim") }, async () => {
+test("live: audit marks seven findings as introduced", { skip: (!hasFallow && "fallow not on PATH") || (!hasNvim && "../vallow.nvim not found") || (!hasBase && "base commit not in vallow.nvim") }, async () => {
   const a = await fallowEngine().audit(`${nvim}fixture-health`, { base: "b9ebb20~1", args: [] })
-  assert.equal(a.verdict, "fail")
+  assert.equal(a.audit?.verdict, "fail")
   assert.equal(a.findings.length, 7)
-  assert.equal(a.introduced.length, 7)
+  assert.equal(a.audit?.introduced.length, 7)
 })

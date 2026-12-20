@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { test } from "node:test"
 import type { Finding, RunResult } from "../core/types.ts"
@@ -53,7 +53,7 @@ test("text that is not JSON throws; JSON of another shape gives no findings", ()
 const hasFallow = spawnSync("fallow", ["--version"]).status === 0
 const fixture = new URL("../../../vallow.nvim/tests/fixture", import.meta.url).pathname
 
-test("the engine runs fallow on a project", { skip: !hasFallow && "fallow not on PATH" }, async () => {
+test("the engine runs fallow on a project", { skip: (!hasFallow && "fallow not on PATH") || (!existsSync(fixture) && "../vallow.nvim not found") }, async () => {
   const r = await fallowEngine().run(fixture, { args: [] })
   assert.equal(counts(r)["dead-code"], 4)
 })

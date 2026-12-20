@@ -2,12 +2,11 @@
 // files a branch changed. Each item fallow attributes to the branch carries
 // `introduced: true`; the result lists those ids.
 import { uniqueIds } from "../core/id.ts"
-import type { Finding } from "../core/types.ts"
+import type { Finding, RunResult } from "../core/types.ts"
 import { clone, complexity, deadCodeSections } from "./convert.ts"
 import { arr, num, obj, parseEnvelope, str } from "./json.ts"
-import type { AuditResult } from "./types.ts"
 
-export function parseAudit(text: string): AuditResult {
+export function parseAudit(text: string): RunResult {
   const root = parseEnvelope(text)
   const pairs: Array<{ finding: Finding; introduced: boolean }> = []
   for (const d of deadCodeSections(obj(root["dead_code"]))) {
@@ -25,9 +24,11 @@ export function parseAudit(text: string): AuditResult {
     engineVersion: str(root["version"]),
     elapsedMs: num(root["elapsed_ms"]),
     findings,
-    base: str(root["base_ref"]),
-    verdict: str(root["verdict"]),
-    changedFiles: num(root["changed_files_count"]),
-    introduced: findings.filter((_, i) => pairs[i]?.introduced === true).map((f) => f.id),
+    audit: {
+      base: str(root["base_ref"]),
+      verdict: str(root["verdict"]),
+      changedFiles: num(root["changed_files_count"]),
+      introduced: findings.filter((_, i) => pairs[i]?.introduced === true).map((f) => f.id),
+    },
   }
 }
