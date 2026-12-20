@@ -279,3 +279,57 @@ for (let i = 0; i < 4096; i++) process.stdout.write(line)`
   assert.equal(stderr, "")
   assert.equal(code, 0)
 })
+
+/** Two user comments as the TUI's composer leaves them, one already resolved. */
+function userComments(): void {
+  const at = "2026-12-21T09:00:00.000Z"
+  store.dispatch({ type: "note-added", note: { id: "user-1", author: "user", findingId: "aaaa0001", body: "is this used by the CLI?\nI think so", createdAt: at } })
+  store.dispatch({ type: "note-added", note: { id: "user-2", author: "user", findingId: "bbbb0002", body: "old", createdAt: at } })
+  store.dispatch({ type: "note-resolved", noteId: "user-2", at })
+}
+
+test("note list --author user --open shows the comments an agent should answer", async () => {
+  userComments()
+  await cli("session", "note", "add", "--finding", "aaaa0001", "--body", "agent's own")
+  const open = await cli("session", "note", "list", "--author", "user", "--open", "--json")
+  assert.equal(open.code, 0, open.err)
+  assert.deepEqual(JSON.parse(open.out).map((n: { id: string }) => n.id), ["user-1"])
+  const text = await cli("session", "note", "list", "--author", "user")
+  assert.equal(text.out, "user-1  user  aaaa0001 src/a.ts:3 unusedA  open\n  is this used by the CLI?\n  I think so\nuser-2  user  bbbb0002 src/b.ts:3 unusedB  resolved\n  old\n")
+  const get = await cli("session", "get", "--json")
+  assert.equal(JSON.parse(get.out).openComments, 1)
+  assert.equal((await cli("session", "note", "list", "--author", "bot")).code, 2)
+  assert.equal((await cli("session", "findings", "--open")).code, 2)
+})
+
+test("note reply answers in the thread, and resolve and reopen act on its root", async () => {
+  userComments()
+  const reply = await cli("session", "note", "reply", "user-1", "--body", "no, only tests", "--json")
+  assert.equal(reply.code, 0, reply.err)
+  assert.deepEqual(JSON.parse(reply.out).replyTo, "user-1")
+  // a reply to the reply still hangs off the root
+  await cli("session", "note", "reply", server.id, "agent-1", "--body", "removed it")
+  assert.deepEqual(
+    store.get().notes.filter((n) => n.author === "agent").map((n) => [n.id, n.findingId, n.replyTo, n.body]),
+    [
+      ["agent-1", "aaaa0001", "user-1", "no, only tests"],
+      ["agent-2", "aaaa0001", "user-1", "removed it"],
+    ],
+  )
+
+  const resolve = await cli("session", "note", "resolve", "agent-2")
+  assert.equal(resolve.out, "resolved user-1\n")
+  assert.ok(store.get().notes.find((n) => n.id === "user-1")?.resolvedAt)
+  assert.equal((await cli("session", "note", "list", "--open", "--json")).out.trim(), "[]")
+  assert.equal((await cli("session", "note", "resolve", "user-1")).out, "user-1 is already resolved\n")
+
+  const reopen = await cli("session", "note", "reopen", "user-1")
+  assert.equal(reopen.out, "reopened user-1\n")
+  assert.equal(store.get().notes.find((n) => n.id === "user-1")?.resolvedAt, undefined)
+
+  const unknown = await cli("session", "note", "reply", "user-9", "--body", "x")
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.err, /no note user-9/)
+  assert.equal((await cli("session", "note", "reply", "user-1")).code, 2)
+  assert.equal((await cli("session", "note", "resolve")).code, 2)
+})
