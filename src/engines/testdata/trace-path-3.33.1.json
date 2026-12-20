@@ -1,0 +1,1 @@
+{"kind":"trace","schema_version":"1","from":"src/index.ts","to":"src/a.ts","reachable":true,"hops":1,"path":[{"from":"src/index.ts","to":"src/a.ts","type_only":false,"dynamic":false,"import_line":2}],"reason":"src/index.ts reaches src/a.ts in 1 hop","_meta":{"telemetry":{"analysis_run_id":"run_bc739cb41303d94f"}}}

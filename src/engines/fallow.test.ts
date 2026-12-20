@@ -9,7 +9,7 @@ const here = new URL(".", import.meta.url).pathname
 const load = (name: string): RunResult => parseReport(readFileSync(`${here}testdata/${name}`, "utf8"))
 
 function counts(r: RunResult): Record<Finding["type"], number> {
-  const c = { "dead-code": 0, clone: 0, complexity: 0, hotspot: 0, target: 0 }
+  const c = { "dead-code": 0, clone: 0, complexity: 0, hotspot: 0, target: 0, flag: 0 }
   for (const f of r.findings) c[f.type]++
   return c
 }
@@ -18,7 +18,7 @@ function counts(r: RunResult): Record<Finding["type"], number> {
 // go run ./scratch/compare_go src/engines/testdata/<file>
 test("combined-v3.json gives the same counts as Go v1", () => {
   const r = load("combined-v3.json")
-  assert.deepEqual(counts(r), { "dead-code": 1, clone: 2, complexity: 2, hotspot: 2, target: 1 })
+  assert.deepEqual(counts(r), { "dead-code": 1, clone: 2, complexity: 2, hotspot: 2, target: 1, flag: 0 })
   const dead = r.findings.find((f) => f.type === "dead-code")
   assert.equal(dead?.type === "dead-code" && dead.symbol, "@astrojs/mdx")
   const clone = r.findings.find((f) => f.type === "clone")
@@ -34,7 +34,7 @@ test("combined-v3.json gives the same counts as Go v1", () => {
 test("fallow 3.33.1 fixture report gives the same counts as Go v1", () => {
   const r = load("fixture-3.33.1.json")
   assert.equal(r.engineVersion, "3.33.1")
-  assert.deepEqual(counts(r), { "dead-code": 4, clone: 0, complexity: 0, hotspot: 0, target: 0 })
+  assert.deepEqual(counts(r), { "dead-code": 4, clone: 0, complexity: 0, hotspot: 0, target: 0, flag: 0 })
   assert.deepEqual(r.findings.map((f) => f.rule).sort(), ["unresolved-imports", "unused-dependencies", "unused-exports", "unused-types"])
 })
 

@@ -1,0 +1,1 @@
+{"kind":"trace","file":"src/a.ts","export_name":"usedFn","namespace":"value","file_reachable":true,"is_entry_point":false,"is_used":true,"direct_references":[{"from_file":"src/index.ts","kind":"named import"}],"re_export_chains":[],"reason":"Used by 1 file(s)","_meta":{"telemetry":{"analysis_run_id":"run_f6f3f010bd100191"}}}
