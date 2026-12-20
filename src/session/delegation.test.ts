@@ -173,6 +173,27 @@ test("a plain rerun leaves a delegation open; unknown or settled ids are refused
   assert.deepEqual(again, { ok: false, error: `${d.id} is already settled` })
 })
 
+test("a degraded rerun refuses to settle and says why", LIMIT, async (t) => {
+  const { store } = await rig(t)
+  const root = store.get().root
+  const base = fixtureEngine(root)
+  // fallow could not parse a file: findings vanish, but nothing was fixed.
+  const degraded: Engine = {
+    name: "fake",
+    run: async (dir, o) => ({
+      ...(await base.run(dir, o)),
+      findings: [],
+      diagnostics: [{ code: "source-parse-degraded", message: "src/a.ts did not parse", degradesAnalysis: true }],
+    }),
+  }
+  const server = await startSessionServer({ store, engine: degraded, dir: mkdtempSync(join(tmpdir(), "vallow-dlg-")), env: {} })
+  t.after(() => server.close())
+  await server.delegate(["aaaa0001"])
+  const reply = await request(server.path, { op: "rerun", delegation: "d-1" }, 10_000)
+  assert.deepEqual(reply, { ok: false, error: "analysis incomplete (src/a.ts did not parse); d-1 stays open" })
+  assert.equal(store.get().delegations[0]?.outcome, undefined)
+})
+
 test("delegating an unknown finding records nothing and starts nothing", LIMIT, async (t) => {
   const { store, server, splits } = await rig(t)
   await assert.rejects(server.delegate(["nope"]), /no finding nope/)

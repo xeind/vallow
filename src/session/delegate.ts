@@ -97,6 +97,7 @@ export function placement(size: TerminalSize): Placement {
 /** The command that opens the agent beside Vallow's pane `anchor`, starting in `root`. */
 export function openCommand(anchor: string, root: string, prompt: string, size: TerminalSize): string[] {
   const where = placement(size)
+  // `-s` takes a block id too and picks the session holding it (measured: rex 1.0.1).
   const open = where === "window" ? ["rex", "run", "-s", anchor] : ["rex", "split", "-b", anchor, `--split=${where}`]
   return [
     ...open, "--cwd", root, "--focus=false", "--label", "pi: vallow", "--shell=none", "--json",

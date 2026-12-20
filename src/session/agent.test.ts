@@ -10,7 +10,7 @@ import type { Engine, RunResult } from "../core/types.ts"
 import { parseReport } from "../engines/fallow.ts"
 import { vallowApp } from "../ui/app.ts"
 import { bindCommands, commands, type Command } from "../ui/commands.ts"
-import { AGENT_REFUSED_COMMANDS, AGENT_SAFE_COMMANDS, agentPolicy } from "./agent.ts"
+import { agentPolicy } from "./agent.ts"
 
 const here = new URL(".", import.meta.url).pathname
 const report = (): RunResult => parseReport(readFileSync(`${here}../engines/testdata/combined-v3.json`, "utf8"))
@@ -118,11 +118,14 @@ test("the policy follows user keybindings", () => {
   assert.equal(press(bound, "x"), true)
 })
 
-test("every listed id is in the command table, and none is both safe and refused", () => {
-  const ids = commands.map((c) => c.id)
-  const refused = Object.keys(AGENT_REFUSED_COMMANDS)
-  assert.deepEqual(AGENT_SAFE_COMMANDS.filter((id) => refused.includes(id)), [], "in both lists")
-  for (const id of [...AGENT_SAFE_COMMANDS, ...refused]) assert.ok(ids.includes(id), `${id} is not in the command table`)
+test("a command marked safe opens its keys to agents, and a refused one says why", () => {
+  const base = commands.find((c) => c.id === "cursor.down")
+  assert.ok(base)
+  const one = (agent: Command["agent"]) =>
+    agentPolicy([{ ...base, keys: ["z"], agent }])({ ref: "", component: "", label: "", action: "press", args: ["z"] })
+  assert.equal(one("safe"), true)
+  assert.equal(one({ refused: "test" }), false)
+  for (const c of commands) if (c.agent !== "safe") assert.ok(c.agent.refused.trim(), `${c.id} is refused without a reason`)
 })
 
 test("keys that start pi, open a diff or save a theme are refused", () => {

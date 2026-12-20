@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -261,4 +262,20 @@ test("skill show prints the skill text", async () => {
   assert.equal(r.code, 0)
   assert.equal(r.out, SKILL_TEXT + "\n")
   assert.match(r.out, /^name: vallow-review$/m)
+})
+
+test("a reader that closes the pipe early ends the CLI with exit 0 and no stack trace", async () => {
+  const index = new URL("./index.ts", import.meta.url).pathname
+  // 4 MB outruns the pipe buffer, so writes continue after the reader is gone.
+  const script = `import { exitOnClosedPipe } from ${JSON.stringify(index)}
+exitOnClosedPipe(process.stdout)
+const line = "x".repeat(1023) + "\\n"
+for (let i = 0; i < 4096; i++) process.stdout.write(line)`
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "pipe"] })
+  let stderr = ""
+  child.stderr.setEncoding("utf8").on("data", (c: string) => (stderr += c))
+  child.stdout.once("data", () => child.stdout.destroy())
+  const code = await new Promise((r) => child.on("close", r))
+  assert.equal(stderr, "")
+  assert.equal(code, 0)
 })
