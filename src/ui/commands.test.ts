@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -24,7 +24,7 @@ import { loadState, statePath } from "../config/state.ts"
 import { diffLaunch } from "./flows/diff.ts"
 import { startView } from "./flows/remember.ts"
 import { editorLaunch } from "./flows/editor.ts"
-import { comparedCopies, initialView, rowsOf, selectedRow, type ViewState } from "./state.ts"
+import { comparedCopies, initialView, rowsOf, selectedNote, selectedRow, type ViewState } from "./state.ts"
 
 const suppressLine = (rule: string) => ({
   type: "suppress-line", autoFixable: false, description: "suppress", comment: `// fallow-ignore-next-line ${rule}`,
@@ -938,4 +938,177 @@ test("agy S3: enter keeps the highlighted theme even before it has loaded, and s
   await h.press("T", "j", "j", "enter")
   assert.equal(loadState(h.ctx.statePath).theme, "github-light")
   assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /config\.json sets theme "nord"/)
+})
+
+test("a f lists the config entries that fit; enter writes one, counts it as suppressed, u restores the file", async () => {
+  const h = await harness()
+  const rc = join(h.root, ".fallowrc.json")
+  await h.press("a", "f")
+  assert.equal(h.ctx.view.overlay, "ignore")
+  assert.deepEqual(h.ctx.view.ignorePicker.options.map((o) => o.scope), ["export", "file"], "an export is no dependency")
+  assert.equal(h.ctx.view.ignorePicker.options[0]?.edit.before, "", "ui diffs a new file from nothing")
+  await h.press("enter")
+  assert.deepEqual(JSON.parse(readFileSync(rc, "utf8")), { ignoreExports: [{ file: "a.ts", exports: ["alpha"] }] })
+  assert.deepEqual(h.ctx.store.get().suppressed, ["alpha"], "never counted as fixed")
+  assert.equal(h.runs, 1)
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^ignore export alpha in a\.ts \(\.fallowrc\.json\) · u undo · checked in \d+ms$/)
+  await h.press("u")
+  assert.ok(!existsSync(rc), "the config Vallow created is gone again")
+  assert.deepEqual(h.ctx.store.get().suppressed, [])
+})
+
+test("ignore keeps an existing config's text and refuses to write over a change made meanwhile", async () => {
+  const h = await harness()
+  const rc = join(h.root, ".fallowrc.json")
+  const before = '{\n  "ignoreFindings": []\n}\n'
+  writeFileSync(rc, before)
+  await h.press("a", "f", "j")
+  assert.equal(h.ctx.view.ignorePicker.options[1]?.edit.before, before)
+  writeFileSync(rc, "{}\n")
+  await h.press("enter")
+  assert.equal(readFileSync(rc, "utf8"), "{}\n")
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "ignore: .fallowrc.json changed since; try again")
+  assert.equal(h.runs, 0)
+})
+
+test("ignore is offered for dead code only, and says when the entry is already there", async () => {
+  const h = await harness()
+  await h.press("3", "a")
+  assert.ok(!footerHints(h.ctx).some((e) => e.id === "menu.ignore"), "no config entry for a complex function")
+  await h.press("escape", "1", "a", "f", "enter", "a", "f", "j", "enter")
+  await h.press("a", "f")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "ignore: already in .fallowrc.json")
+})
+
+// The comment loop (docs/v2/briefs/wave3-comments.md, parts 1 and 2).
+
+test("m writes a multi-line comment; ctrl+s saves it as a user note on the finding", async () => {
+  const h = await harness()
+  await h.press("m")
+  assert.equal(h.ctx.view.overlay, "composer")
+  await h.type("drop it")
+  await h.press("enter")
+  await h.type("q and j are text here")
+  await h.press("ctrl+s")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(h.quits, 0)
+  const [n] = h.ctx.store.get().notes
+  assert.deepEqual([n?.id, n?.author, n?.findingId, n?.body], ["user-1", "user", "alpha", "drop it\nq and j are text here"])
+  assert.equal(cursor(h), 0, "j typed, it did not move the list")
+})
+
+test("esc closes the composer and keeps the draft per finding; an empty save writes nothing", async () => {
+  const h = await harness()
+  await h.press("m")
+  await h.type("half a thought")
+  await h.press("escape")
+  assert.equal(h.ctx.view.overlay, undefined)
+  await h.press("j", "m")
+  assert.equal(h.ctx.view.composer?.text, "", "beta has no draft")
+  await h.press("ctrl+s", "k", "m")
+  assert.equal(h.ctx.view.composer?.text, "half a thought", "alpha's draft is back")
+  await h.press("ctrl+s")
+  assert.deepEqual(h.ctx.view.drafts, {}, "saving clears the draft")
+  assert.equal(h.ctx.store.get().notes.length, 1)
+})
+
+test("t walks a finding's threads: r replies to the note, R resolves the thread, x deletes your own note", async () => {
+  const h = await harness()
+  const at = (id: string, author: "user" | "agent", second: number) => ({
+    ...note(id, "alpha", author).note,
+    createdAt: `2026-12-21T00:00:0${second}Z`,
+  })
+  h.ctx.store.dispatch({ type: "note-added", note: at("user-1", "user", 1) })
+  h.ctx.store.dispatch({ type: "note-added", note: { ...at("agent-2", "agent", 2), replyTo: "user-1" } })
+  await h.press("t")
+  assert.deepEqual(h.ctx.view.thread, { findingId: "alpha", index: 0 })
+  await h.press("j")
+  assert.equal(selectedNote(h.ctx.store.get(), h.ctx.view)?.id, "agent-2")
+  assert.ok(!commands.find((c) => c.id === "thread.delete")?.enabled(h.ctx), "x leaves the agent's note alone")
+  await h.press("r")
+  await h.type("thanks")
+  await h.press("ctrl+s")
+  const reply = h.ctx.store.get().notes.find((n) => n.body === "thanks")
+  assert.equal(reply?.replyTo, "agent-2")
+  assert.equal(selectedNote(h.ctx.store.get(), h.ctx.view)?.id, reply?.id, "the cursor lands on the new reply")
+  await h.press("R")
+  assert.ok(h.ctx.store.get().notes.find((n) => n.id === "user-1")?.resolvedAt, "R resolves the root")
+  assert.equal(footerHints(h.ctx).find((e) => e.id === "thread.resolve")?.label, "reopen")
+  await h.press("R", "x")
+  assert.equal(h.ctx.store.get().notes.find((n) => n.id === "user-1")?.resolvedAt, undefined)
+  assert.ok(!h.ctx.store.get().notes.some((n) => n.body === "thanks"), "x deleted the reply")
+  await h.press("escape")
+  assert.equal(h.ctx.view.thread, undefined)
+  await h.press("r")
+  assert.equal(h.runs, 1, "outside a thread r refreshes")
+})
+
+test("thread mode is modal: list keys do not move the list behind it", async () => {
+  const h = await harness()
+  h.ctx.store.dispatch(note("user-1", "alpha", "user"))
+  await h.press("t", "j", "2", "s")
+  assert.equal(h.ctx.view.panel, "dead-code")
+  assert.equal(cursor(h), 0)
+  assert.equal(h.runs, 0, "s did not suppress")
+})
+
+function fakeAgents(panes: Array<{ block: string; agent: string; label: string }>) {
+  const sent: Array<{ block: string; prompt: string }> = []
+  return {
+    sent,
+    agents: {
+      list: async () => panes,
+      send: async (block: string, prompt: string) => void sent.push({ block, prompt }),
+      prompt: (s: { notes: unknown[] }) => `answer ${s.notes.length} notes`,
+    },
+  }
+}
+
+test("A lists the agent panes, sends the prompt to the picked one and remembers it; A A sends there again", async () => {
+  const h = await harness()
+  const f = fakeAgents([
+    { block: "block:pi", agent: "pi", label: "pi" },
+    { block: "block:agy", agent: "agy", label: "agy: review" },
+  ])
+  h.ctx.agents = f.agents
+  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  assert.ok(!helpEntries(h.ctx).some((e) => e.id === "agents.open"), "nothing to send yet")
+  h.ctx.store.dispatch(note("user-1", "alpha", "user"))
+  await h.press("A")
+  assert.deepEqual(h.ctx.view.agentPicker.entries.map((e) => e.kind), ["pane", "pane", "copy"])
+  await h.press("j", "enter")
+  assert.deepEqual(f.sent, [{ block: "block:agy", prompt: "answer 1 notes" }])
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "sent 1 open comment to agy · agy: review")
+  assert.equal(loadState(h.ctx.statePath).agentPanes?.[h.root], "block:agy")
+  await h.press("A", "A")
+  assert.equal(f.sent.at(-1)?.block, "block:agy", "the picker starts on the remembered pane")
+})
+
+test("A outside Rex offers to copy the prompt; a send that fails says so", async () => {
+  const h = await harness()
+  h.ctx.agents = fakeAgents([]).agents
+  h.ctx.store.dispatch(note("user-1", "alpha", "user"))
+  await h.press("A", "enter")
+  assert.deepEqual(h.copied(), ["answer 1 notes"])
+  h.ctx.agents = {
+    ...fakeAgents([{ block: "block:gone", agent: "pi", label: "pi" }]).agents,
+    send: async () => Promise.reject(new Error("no such block")),
+  }
+  await h.press("A", "enter")
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "send to pi: no such block")
+  assert.equal(h.ctx.view.toasts.at(-1)?.tone, "error")
+})
+
+test("A does not send while the panes are still loading", async () => {
+  const h = await harness()
+  let release: (p: never[]) => void = () => {}
+  h.ctx.agents = { list: () => new Promise((r) => (release = r)), send: async () => {}, prompt: () => "p" }
+  h.ctx.store.dispatch(note("user-1", "alpha", "user"))
+  const opened = commands.find((c) => c.id === "agents.open")?.run(h.ctx)
+  assert.equal(h.ctx.view.agentPicker.loading, true)
+  assert.ok(!commands.find((c) => c.id === "agents.send")?.enabled(h.ctx))
+  release([])
+  await opened
+  assert.equal(h.ctx.view.agentPicker.loading, false)
 })

@@ -1,8 +1,9 @@
 // Suppress writes the engine's insert to disk; undo takes the same line out
 // again. The engine (src/engines/suppress.ts) decides the comment.
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { applyInsert } from "../../engines/suppress.ts"
-import type { TextInsert } from "../../engines/types.ts"
+import type { FileEdit, TextInsert } from "../../engines/types.ts"
 
 export function writeSuppression(edit: TextInsert): void {
   writeFileSync(edit.path, applyInsert(readFileSync(edit.path, "utf8"), edit))
@@ -18,4 +19,27 @@ export function removeSuppression(edit: TextInsert): void {
   }
   lines.splice(edit.line - 1, 1)
   writeFileSync(edit.path, lines.join(eol))
+}
+
+/** The file's text, or "" when it does not exist: how FileEdit spells a new file. */
+function current(path: string): string {
+  return existsSync(path) ? readFileSync(path, "utf8") : ""
+}
+
+/** Writes `from` → `to` under root, only while the file still holds `from`; "" deletes or creates. */
+function swap(root: string, edit: FileEdit, from: string, to: string): void {
+  const path = join(root, edit.path)
+  if (current(path) !== from) throw new Error(`${edit.path} changed since; try again`)
+  if (to === "") unlinkSync(path)
+  else writeFileSync(path, to)
+}
+
+/** Applies engine's ignore edit to the fallow config. */
+export function writeConfigEdit(root: string, edit: FileEdit): void {
+  swap(root, edit, edit.before, edit.after)
+}
+
+/** Puts the config back as it was; a config Vallow created is deleted. */
+export function revertConfigEdit(root: string, edit: FileEdit): void {
+  swap(root, edit, edit.after, edit.before)
 }
