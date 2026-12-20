@@ -1,0 +1,133 @@
+// The code preview: the lines around a finding, coloured by Shiki with the
+// palette's syntax roles. Files are read and coloured once per change on
+// disk (path + mtime), so a re-run after an edit shows the new code.
+import { readFileSync, statSync } from "node:fs"
+import { extname, isAbsolute, join } from "node:path"
+import { createJavaScriptRawEngine } from "@shikijs/engine-javascript/raw"
+import astro from "@shikijs/langs-precompiled/astro"
+import css from "@shikijs/langs-precompiled/css"
+import json from "@shikijs/langs-precompiled/json"
+import tsx from "@shikijs/langs-precompiled/tsx"
+import { codeToTokensBase, createShikiPrimitive, type ShikiPrimitive, type ThemedToken } from "@shikijs/primitive"
+import { type Frame, type Rect, text } from "tui"
+import type { Location } from "../../core/types.ts"
+import { ink, mix, palette } from "../theme/roles.ts"
+import { SYNTAX_THEME_NAME, syntaxTheme } from "../theme/syntax.ts"
+
+const LANG_OF: Record<string, string> = {
+  ".ts": "tsx",
+  ".tsx": "tsx",
+  ".mts": "tsx",
+  ".cts": "tsx",
+  ".js": "tsx",
+  ".jsx": "tsx",
+  ".mjs": "tsx",
+  ".cjs": "tsx",
+  ".json": "json",
+  ".css": "css",
+  ".astro": "astro",
+}
+
+/** Above this many lines a file is shown plain: colouring it would stall a frame. */
+const MAX_COLOURED_LINES = 5000
+
+let shiki: ShikiPrimitive | undefined
+function highlighter(): ShikiPrimitive {
+  shiki ??= createShikiPrimitive({ themes: [syntaxTheme], langs: [tsx, json, css, astro], engine: createJavaScriptRawEngine() })
+  return shiki
+}
+
+export interface Source {
+  lines: string[]
+  /** Coloured tokens per line, when the language is known. */
+  tokens?: ThemedToken[][]
+}
+
+const cache = new Map<string, { mtimeMs: number; source: Source }>()
+
+/** The file's lines and colours, or null when it cannot be read. */
+export function loadSource(root: string, path: string): Source | null {
+  const full = isAbsolute(path) ? path : join(root, path)
+  let mtimeMs: number
+  try {
+    mtimeMs = statSync(full).mtimeMs
+  } catch {
+    return null
+  }
+  const hit = cache.get(full)
+  if (hit && hit.mtimeMs === mtimeMs) return hit.source
+  let body: string
+  try {
+    body = readFileSync(full, "utf8")
+  } catch {
+    return null
+  }
+  const lines = body.replaceAll("\t", "  ").split("\n")
+  const lang = LANG_OF[extname(full).toLowerCase()]
+  let tokens: ThemedToken[][] | undefined
+  if (lang && lines.length <= MAX_COLOURED_LINES) {
+    try {
+      tokens = codeToTokensBase(highlighter(), lines.join("\n"), { lang, theme: SYNTAX_THEME_NAME })
+    } catch {
+      tokens = undefined // a grammar failure costs the colours, not the preview
+    }
+  }
+  const source: Source = tokens ? { lines, tokens } : { lines }
+  cache.set(full, { mtimeMs, source })
+  return source
+}
+
+const FONT_ITALIC = 1
+const FONT_BOLD = 2
+
+export interface PreviewOptions {
+  root: string
+  at: Location
+  /** Lines scrolled away from the finding. */
+  offset: number
+  /** The colour of the bar beside the finding's lines. */
+  mark: `#${string}`
+}
+
+/** Draws the preview in r. Returns the file's line count, or -1 when it cannot be read. */
+export function drawPreview(frame: Frame, r: Rect, o: PreviewOptions): number {
+  if (r.rows <= 0 || o.at.path === "") return 0
+  const src = loadSource(o.root, o.at.path)
+  if (!src) {
+    text(frame, r.x + 1, r.y, `cannot read ${o.at.path}`, ink(frame, { fg: "dim" }), r)
+    return -1
+  }
+  const total = src.lines.length
+  const first = Math.max(1, o.at.line)
+  // a file that shrank since the run gets no hit line rather than a wrong one
+  const last = first > total ? -1 : Math.min(total, Math.max(first, o.at.endLine ?? first))
+  const centre = Math.min(total, Math.max(1, first + o.offset))
+  const start = Math.max(1, Math.min(centre - Math.floor((r.rows - 1) / 2), total - r.rows + 1))
+  const numW = Math.max(4, String(total).length)
+  const tint = mix(palette.surface, o.mark, 0.12)
+
+  for (let row = 0; row < r.rows; row++) {
+    const n = start + row
+    if (n > total) break
+    const y = r.y + row
+    const inRange = last > 0 && n >= first && n <= last
+    const hit = n === first && last > 0
+    const line = { x: r.x, y, columns: r.columns, rows: 1 }
+    if (hit) text(frame, r.x, y, " ".repeat(r.columns), ink(frame, { bg: tint }), line)
+    const bg = hit ? { bg: tint } : {}
+    let x = text(frame, r.x, y, inRange ? "▌" : " ", ink(frame, { fg: o.mark, ...bg }), line)
+    x = text(frame, x, y, String(n).padStart(numW) + " ", ink(frame, { fg: hit ? "accent" : "faint", bold: hit, ...bg }), line)
+    const toks = src.tokens?.[n - 1]
+    if (!toks) {
+      text(frame, x, y, src.lines[n - 1] ?? "", ink(frame, { fg: "text", ...bg }), line)
+      continue
+    }
+    for (const t of toks) {
+      if (x >= r.x + r.columns) break
+      const fs = t.fontStyle ?? 0
+      const fg = (t.color ?? palette.text) as `#${string}`
+      x = text(frame, x, y, t.content, ink(frame, { fg, bold: (fs & FONT_BOLD) !== 0, italic: (fs & FONT_ITALIC) !== 0, ...bg }), line)
+    }
+  }
+  return total
+}

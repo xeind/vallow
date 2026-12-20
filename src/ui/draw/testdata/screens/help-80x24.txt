@@ -1,0 +1,24 @@
+ ◆ vallow  src/ui/draw/testdata/project     ✓ 8 findings · 41 ms   fallow 3.3.0
+╭─ 1 D╭─ Keys ───────────────────────────────────────────────────────────╮─────╮
+│  tes│                                                                  │     │
+│▌1   │  PANELS                           FINDING                        │     │
+│     │  ⇥         next panel             ↵         open                 │ies  │
+│     │  ⇧⇥        previous panel         a         actions              │     │
+│     │  1         Dead Code              s         suppress             │     │
+│     │  2         Dupes                  y         copy path:line       │-c…  │
+╰─────│  3         Health                                                │     │
+╭─ 2 D│  l → J     next group             VIEW                           │     │
+│  Clo│  h ← K     previous group         /         filter               │     │
+│ 1   │                                   w         watch                │     │
+│ 2   │  MOVE                                                            │     │
+│     │  j ↓       down                   APP                            │     │
+│     │  k ↑       up                     r         refresh              │     │
+╰─────│  ctrl+d    half page down         ?         help                 │     │
+╭─ 3 H│  ctrl+u    half page up           q ctrl+c  quit                 │     │
+│  Com│  g         first                                                 │",   │
+│ 1 ● │  G         last                                                  │     │
+│ 2 ● │  ]         scroll preview down                                   │     │
+│     │  [         scroll preview up                                     │     │
+│     │                                                                  │     │
+╰─────╰────────────────────────────────────────────────────── esc close ─╯son ─╯
+  keys   ?  close   q  quit
