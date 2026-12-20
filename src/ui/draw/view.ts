@@ -47,6 +47,8 @@ export interface ViewContext {
   palette?: HelpEntry[]
   /** The a menu's commands, while it is open. */
   menu?: HelpEntry[]
+  /** config.json's theme, when it sets one: the picker says a pick lasts only this run. */
+  themePinned?: string
   /** The T picker's themes in order, with each one's kind, while it is open. */
   themes?: { name: string; kind?: string }[]
   /** The empty or error state to show in the Detail pane (ux's firstScreen). */
@@ -181,7 +183,7 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
     }, enter)
   if (v.overlay === "themes")
     drawChooser(frame, {
-      title: "Theme",
+      title: c.themePinned ? `Theme · config.json sets ${c.themePinned}` : "Theme",
       rows: (c.themes ?? []).map((t) => ({ label: t.name, marked: t.name === v.themePicker.opened, ...(t.kind ? { note: t.kind } : {}) })),
       index: v.themePicker.index,
       empty: "no themes",
