@@ -76,6 +76,25 @@ test("marks: same id replaces, clear by finding or all, and a fixed finding drop
   assert.equal(s.marks.length, 0)
 })
 
+test("delegations: settle against the last run once, and survive later runs", () => {
+  const a = unused("a", 1).id
+  const b = unused("b", 2).id
+  let s = reduce(createSession("/p", "fallow"), { type: "run-finished", at: 1, result: result(unused("a", 1), unused("b", 2)) })
+  const d = { id: "d-1", findingIds: [a, b], agent: "pi", pane: null, startedAt: 1 }
+  s = reduce(s, { type: "delegated", delegation: d })
+  s = reduce(s, { type: "delegated", delegation: { ...d, pane: "block:x" } })
+  assert.equal(s.delegations.length, 1)
+  assert.equal(s.delegations[0]?.pane, "block:x")
+  s = reduce(s, { type: "run-finished", at: 2, result: result(unused("b", 2)) })
+  s = reduce(s, { type: "delegation-settled", id: "d-1", at: 3 })
+  assert.deepEqual(s.delegations[0]?.outcome, { at: 3, fixed: [a], remaining: [b] })
+  const settled = reduce(s, { type: "delegation-settled", id: "d-1", at: 9 })
+  assert.equal(settled, s)
+  assert.equal(reduce(s, { type: "delegation-settled", id: "nope", at: 9 }), s)
+  s = reduce(s, { type: "run-finished", at: 4, result: result() })
+  assert.equal(s.delegations.length, 1)
+})
+
 test("notes are added and removed by id", () => {
   const note = { id: "n1", author: "agent" as const, findingId: "f", body: "dead since v2", createdAt: "2026-12-20" }
   let s = reduce(createSession("/p", "fallow"), { type: "note-added", note })

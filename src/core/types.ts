@@ -50,6 +50,8 @@ export interface ComplexityFinding extends FindingBase {
   cognitive: number
   lineCount: number
   exceeded: string
+  /** fallow's own grade: "critical", "high" or "moderate"; absent when fallow gives none. */
+  severity?: string
 }
 
 export interface HotspotFinding extends FindingBase {
@@ -101,11 +103,21 @@ export function panelOf(f: Finding): Panel {
   }
 }
 
+/** Present when the run compared a branch with its base (`fallow audit`). */
+export interface AuditSummary {
+  base: string
+  verdict: string
+  changedFiles: number
+  /** Ids of the findings the branch introduced; the rest were already there. */
+  introduced: string[]
+}
+
 export interface RunResult {
   engineVersion: string
   elapsedMs: number
   findings: Finding[]
   healthScore?: { score: number; grade: string }
+  audit?: AuditSummary
 }
 
 export interface RunOptions {
@@ -139,6 +151,17 @@ export interface Mark {
   createdAt: string
 }
 
+/** Findings handed to an agent, and what the agent's re-run showed. */
+export interface Delegation {
+  id: string
+  findingIds: string[]
+  agent: string
+  /** The Rex block the agent runs in; null when the prompt was copied instead. */
+  pane: string | null
+  startedAt: number
+  outcome?: { at: number; fixed: string[]; remaining: string[] }
+}
+
 export type RunState =
   | { state: "idle" }
   | { state: "running"; startedAt: number }
@@ -154,5 +177,6 @@ export interface Session {
   baseline?: string[]
   notes: Note[]
   marks: Mark[]
+  delegations: Delegation[]
   focus?: string
 }

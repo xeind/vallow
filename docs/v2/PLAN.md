@@ -65,7 +65,10 @@ one line in `docs/v2/REQUESTS.md`: `[from → owner] file:line: change. Why: …
 | `src/core/` (types, ids, session reducer, store) | core |
 | `src/analysis/` (dupe ancestry; later, our own checks) | core |
 | `src/engines/` (fallow adapter, fixtures) | engine |
-| `src/ui/draw/`, `src/ui/theme/`, `src/ui/motion/`, `src/ui/app.ts`, `src/main.ts` | ui |
+| `src/ui/draw/`, `src/ui/app.ts`, `src/main.ts` | ui |
+| `src/ui/motion/` (from the UX upgrade on, see UX-PLAN.md) | motion |
+| `src/ui/theme/` (from the UX upgrade on) | look |
+| `docs/v2/ux/review-*.md` (reads code, never edits it) | review |
 | `src/ui/state.ts` (ViewState), `src/ui/commands.ts`, `src/ui/keys.ts`, `src/ui/flows/`, `src/config/` | ux |
 | `src/session/` (socket server and client), `src/cli/`, `skills/vallow-review/` | agent-api |
 | `README.md`, `docs/` | whoever ships the feature, one section each |

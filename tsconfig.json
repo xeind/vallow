@@ -17,5 +17,6 @@
     "noImplicitOverride": true,
     "noUnusedLocals": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/testdata"]
 }

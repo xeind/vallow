@@ -1,6 +1,6 @@
 // The session reducer: the only code that changes a Session. Clients send
 // SessionActions; views read the Session and never change it.
-import type { Mark, Note, RunResult, Session } from "./types.ts"
+import type { Delegation, Mark, Note, RunResult, Session } from "./types.ts"
 
 export type SessionAction =
   | { type: "run-started"; at: number }
@@ -13,9 +13,13 @@ export type SessionAction =
   | { type: "mark-added"; mark: Mark }
   /** Clears the finding's marks, or every mark without findingId. */
   | { type: "marks-cleared"; findingId?: string }
+  /** Replaces a delegation with the same id. */
+  | { type: "delegated"; delegation: Delegation }
+  /** Records which of its findings the last run still reports. Only the agent's own re-run sends it. */
+  | { type: "delegation-settled"; id: string; at: number }
 
 export function createSession(root: string, engine: string): Session {
-  return { root, engine, run: { state: "idle" }, notes: [], marks: [] }
+  return { root, engine, run: { state: "idle" }, notes: [], marks: [], delegations: [] }
 }
 
 export function reduce(s: Session, a: SessionAction): Session {
@@ -47,6 +51,19 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, notes: s.notes.filter((n) => n.id !== a.noteId) }
     case "mark-added":
       return { ...s, marks: [...s.marks.filter((m) => m.id !== a.mark.id), a.mark] }
+    case "delegated":
+      return { ...s, delegations: [...s.delegations.filter((d) => d.id !== a.delegation.id), a.delegation] }
+    case "delegation-settled": {
+      const target = s.delegations.find((d) => d.id === a.id)
+      if (!target || target.outcome) return s
+      const now = new Set((s.result?.findings ?? []).map((f) => f.id))
+      const outcome = {
+        at: a.at,
+        fixed: target.findingIds.filter((id) => !now.has(id)),
+        remaining: target.findingIds.filter((id) => now.has(id)),
+      }
+      return { ...s, delegations: s.delegations.map((d) => (d.id === a.id ? { ...d, outcome } : d)) }
+    }
     case "marks-cleared": {
       const { findingId } = a
       return { ...s, marks: findingId === undefined ? [] : s.marks.filter((m) => m.findingId !== findingId) }
