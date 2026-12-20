@@ -1,6 +1,6 @@
 // The session reducer: the only code that changes a Session. Clients send
 // SessionActions; views read the Session and never change it.
-import type { Delegation, Mark, Note, RunResult, Session } from "./types.ts"
+import { isDegraded, type Delegation, type Mark, type Note, type RunResult, type Session } from "./types.ts"
 
 export type SessionAction =
   | { type: "run-started"; at: number }
@@ -36,7 +36,7 @@ export function reduce(s: Session, a: SessionAction): Session {
         marks: s.marks.filter((m) => live.has(m.findingId)),
         run: { state: "done", finishedAt: a.at, durationMs: a.at - startedAt },
         result: a.result,
-        baseline: s.baseline ?? ids,
+        baseline: s.baseline ?? (isDegraded(a.result) ? undefined : ids),
         focus,
       }
     }
@@ -55,7 +55,8 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, delegations: [...s.delegations.filter((d) => d.id !== a.delegation.id), a.delegation] }
     case "delegation-settled": {
       const target = s.delegations.find((d) => d.id === a.id)
-      if (!target || target.outcome) return s
+      // On a degraded run the delegation stays open, so a broken file never reads as a fix.
+      if (!target || target.outcome || !s.result || isDegraded(s.result)) return s
       const now = new Set((s.result?.findings ?? []).map((f) => f.id))
       const outcome = {
         at: a.at,
@@ -73,7 +74,8 @@ export function reduce(s: Session, a: SessionAction): Session {
 
 /** Ids from the first run that the latest run no longer reports. */
 export function fixedIds(s: Session): string[] {
-  if (!s.baseline || !s.result) return []
+  // A degraded run can miss findings that still exist; never count those as fixed.
+  if (!s.baseline || !s.result || isDegraded(s.result)) return []
   const now = new Set(s.result.findings.map((f) => f.id))
   return s.baseline.filter((id) => !now.has(id))
 }

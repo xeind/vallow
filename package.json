@@ -5,6 +5,9 @@
   "license": "MIT",
   "type": "module",
   "private": true,
+  "bin": {
+    "vallow": "src/main.ts"
+  },
   "engines": {
     "node": ">=24"
   },

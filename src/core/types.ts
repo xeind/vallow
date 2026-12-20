@@ -112,12 +112,26 @@ export interface AuditSummary {
   introduced: string[]
 }
 
+/** An engine warning about the run itself, such as a file that did not parse. */
+export interface Diagnostic {
+  code: string
+  message: string
+  path?: string
+  /** True when findings may be missing because of it, so they cannot count as fixed. */
+  degradesAnalysis: boolean
+}
+
 export interface RunResult {
   engineVersion: string
   elapsedMs: number
   findings: Finding[]
   healthScore?: { score: number; grade: string }
   audit?: AuditSummary
+  diagnostics?: Diagnostic[]
+}
+
+export function isDegraded(r: RunResult): boolean {
+  return (r.diagnostics ?? []).some((d) => d.degradesAnalysis)
 }
 
 export interface RunOptions {

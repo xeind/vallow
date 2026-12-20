@@ -95,6 +95,24 @@ test("delegations: settle against the last run once, and survive later runs", ()
   assert.equal(s.delegations.length, 1)
 })
 
+test("a degraded run counts nothing as fixed, sets no baseline and settles no delegation", () => {
+  const broken = { code: "source-parse-degraded", message: "src/b.ts did not parse", path: "src/b.ts", degradesAnalysis: true }
+  const warn = { ...broken, code: "note", degradesAnalysis: false }
+  const degraded = (r: RunResult): RunResult => ({ ...r, diagnostics: [broken] })
+  let s = reduce(createSession("/p", "fallow"), { type: "run-finished", at: 1, result: degraded(result(unused("a", 1))) })
+  assert.equal(s.baseline, undefined)
+  s = reduce(s, { type: "run-finished", at: 2, result: result(unused("a", 1), unused("b", 2)) })
+  s = reduce(s, { type: "delegated", delegation: { id: "d-1", findingIds: [unused("b", 0).id], agent: "pi", pane: null, startedAt: 2 } })
+  s = reduce(s, { type: "run-finished", at: 3, result: degraded(result()) })
+  assert.deepEqual(fixedIds(s), [])
+  s = reduce(s, { type: "delegation-settled", id: "d-1", at: 3 })
+  assert.equal(s.delegations[0]?.outcome, undefined)
+  s = reduce(s, { type: "run-finished", at: 4, result: { ...result(unused("a", 1)), diagnostics: [warn] } })
+  assert.deepEqual(fixedIds(s), [unused("b", 0).id])
+  s = reduce(s, { type: "delegation-settled", id: "d-1", at: 4 })
+  assert.deepEqual(s.delegations[0]?.outcome?.fixed, [unused("b", 0).id])
+})
+
 test("notes are added and removed by id", () => {
   const note = { id: "n1", author: "agent" as const, findingId: "f", body: "dead since v2", createdAt: "2026-12-20" }
   let s = reduce(createSession("/p", "fallow"), { type: "note-added", note })

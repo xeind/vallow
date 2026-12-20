@@ -11,6 +11,12 @@ go test ./...
 echo "== tsc (v2)"
 ./node_modules/.bin/tsc -p .
 
+echo "== colours only in src/ui/theme (v2)"
+if rg -n '#[0-9a-fA-F]{6}\b' src --glob '!src/ui/theme/**' --glob '!**/testdata/**' --glob '!**/*.test.ts'; then
+  echo "hex colour outside src/ui/theme: read it from a theme role"
+  exit 1
+fi
+
 echo "== node --test (v2)"
 node --test 'src/**/*.test.ts'
 
