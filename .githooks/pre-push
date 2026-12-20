@@ -1,13 +1,3 @@
 #!/bin/sh
-# Refuse to push unformatted, unvetted, or failing code.
-set -e
-
-unformatted=$(gofmt -l .)
-if [ -n "$unformatted" ]; then
-  echo "pre-push: gofmt needed on:"
-  echo "$unformatted"
-  exit 1
-fi
-
-go vet ./...
-go test ./...
+# Refuse to push code that fails the repo checks.
+exec "$(git rev-parse --show-toplevel)/.agents/verify.sh"

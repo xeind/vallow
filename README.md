@@ -1,121 +1,132 @@
 # vallow
 
-Lazygit-style TUI for [fallow](https://docs.fallow.tools) findings — dead code,
-duplicates, and health for JS/TS projects. Successor to
-[vallow.nvim](https://github.com/xeind/vallow.nvim), no Neovim required.
+A terminal UI for [fallow](https://docs.fallow.tools) findings in JS/TS
+projects: dead code, duplicates and health. Agents can work with it while
+you watch, the way they work with [Hunk](https://hunk.dev): they read the
+findings, move your focus, leave notes, and fix a finding you hand them.
 
-Three stacked area panels (Dead Code / Dupes / Health) on the left, detail with
-stats and a syntax-highlighted code preview on the right. Open a finding in
-your `$EDITOR`, fix it, and vallow re-runs fallow when you return.
+Three panels (Dead Code, Dupes, Health) on the left; the detail, with
+stats and a coloured code preview, on the right. Open a finding in your
+`$EDITOR`, fix it, and vallow re-runs fallow when you come back. A fix
+counts only when fallow stops reporting that finding.
+
+The Go version is at tag `go-v1`.
 
 ## Requirements
 
-- Go 1.22+ (to build)
-- The [fallow](https://docs.fallow.tools) CLI v3 on your PATH:
-
-  ```sh
-  npm install -g fallow     # or: cargo install fallow
-  ```
-
-- A JS/TS project with a `package.json` to analyze
+- Node.js 24 or newer
+- The [fallow](https://docs.fallow.tools) CLI on your PATH:
+  `npm install -g fallow`
+- A JS/TS project with a `package.json`
+- For the pi hand-off: [pi](https://pi.dev) and a [Rex](https://www.superlogical.com/rex)
+  terminal (outside Rex, vallow copies the prompt instead)
 
 ## Install
 
+From a clone:
+
 ```sh
 git clone https://github.com/xeind/vallow && cd vallow
-go install .
+npm install
+npm run build
+npm link            # puts `vallow` on your PATH
 ```
 
-`go install` places the binary in `$GOPATH/bin` (default `~/go/bin`). Make
-sure that directory is on your PATH, or point the install somewhere that is:
-
-```sh
-GOBIN=~/.local/bin go install .
-```
-
-Verify: `vallow -h`.
+Check it with `vallow --help`. After a `git pull`, run `npm run build`
+again. If an older Go `vallow` sits earlier on your PATH (for example in
+`~/go/bin`), remove it or put npm's global bin first.
 
 ## Usage
 
 ```sh
 cd your-ts-project
-vallow                    # runs fallow, opens the TUI
-vallow --root ~/dev/app   # analyze another directory
-vallow --input report.json   # view a saved `fallow --format json` report
+vallow                       # runs fallow, opens the TUI
+vallow --root ~/dev/app      # another directory
+vallow --base main           # branch review: only what your branch added
+vallow --input report.json   # a saved `fallow --format json` report
+vallow -- --production       # arguments after -- go to fallow
 ```
-
-Extra args after `--` pass through to fallow:
-
-```sh
-vallow -- --production               # exclude test/dev files
-vallow -- --changed-since main       # only findings your branch introduced
-```
-
-On quit, vallow prints how many findings you fixed that session.
 
 ## Keys
 
+Press `?` for every key, or `:` to search the commands by name.
+
 | Key | Action |
 |---|---|
-| `1` `2` `3`, `tab`/`shift+tab` | focus panel (Dead Code / Dupes / Health) |
-| `h`/`l`, `←`/`→` | previous/next group (`K`/`J` do the same) |
-| `j`/`k`, `ctrl+d`/`ctrl+u`, `g`/`G` | move findings |
-| `enter` | open finding in `$EDITOR` at line |
-| `space` | expand/collapse a clone's tree (Dupes): its locations, each with the components/functions the duplicated block sits inside |
-| `[` / `]` | scroll the code preview |
-| `a` | action menu for the finding (`s` suppress · `o` open · `y` copy) |
-| `s` | suppress: insert the fallow-ignore comment above the line, re-run |
-| `y` | copy `path:line` to clipboard |
-| `/` | filter the focused panel's findings, `esc` clears |
+| `1` `2` `3`, `tab` | Dead Code, Dupes, Health |
+| `j` `k`, `g` `G`, `ctrl+d` `ctrl+u` | move |
+| `h` `l` | previous or next group |
+| `enter` | open in `$EDITOR`; vallow re-runs fallow when you return |
+| `space` | unfold a clone: its copies and what encloses each |
+| `c`, then `.` `,` | compare two copies of a clone side by side |
+| `s`, `u` | suppress with fallow's comment; undo the last suppress |
+| `a` | actions for the finding |
+| `p`, `P` | hand this finding, or every listed one, to pi |
+| `d` | branch diff of the file in Hunk (with `--base`) |
+| `i` | introduced only, or inherited too (with `--base`) |
+| `n`, `]n` `[n` | show agent notes; jump between findings with notes |
+| `b` | back to your place after an agent moved the focus |
+| `/` | filter |
+| `w` | watch: re-run on save |
 | `r` | re-run fallow |
-| `?` | help |
-| `q`, `ctrl+c` | quit |
+| `T` | pick a theme |
+| `q` | quit |
 
-Closing a terminal editor (vim/nvim/helix) auto re-runs fallow to verify your
-fix; the status bar shows the delta (`refreshed in 340ms · 3 fixed 🎉`).
+The mouse works too: click a row, click it again to open, use the wheel
+over a panel.
 
-## Themes
+## Working with agents
+
+Each running vallow serves its session on a local socket. An agent uses
+the `vallow session` commands:
 
 ```sh
-vallow                        # default: nightingale (palette from nightingale.nvim)
-vallow --theme github-dark
-vallow --theme auto           # adapt to the terminal's own ANSI palette
-export VALLOW_THEME=github-dark   # or set a default
+vallow session list                       # live sessions
+vallow session findings --json            # every finding with its id
+vallow session navigate --finding <id>    # move the user's focus
+vallow session note add --finding <id> --body "why this is dead"
+vallow session mark add --finding <id> --tone warning --label extract
+vallow session rerun
 ```
 
-`auto` uses the terminal's own ANSI colors (UI and syntax) so vallow matches
-whatever theme your shell runs — at the cost of surface depth (ANSI has no
-soft background shades). Fixed themes live in `internal/ui/theme.go` — one
-struct of hex values covering UI chrome and syntax highlighting; add a theme
-by adding an entry to the map.
+`vallow skill show` prints the full instructions for an agent. Point your
+agent at it, or install `skills/vallow-review/SKILL.md`, which says the
+same. Agent notes start hidden; press `n` to show them.
 
-## Optional: tmux popup
+Press `p` on a finding to hand it to pi: pi opens in a split beside
+vallow with the finding and these commands. When pi re-runs fallow, the
+row settles to ✓ if the finding is gone, or ✗ with pi's note if not.
 
-Open vallow in a floating popup over any project, lazygit-style. Add to your
-tmux config (`~/.config/tmux/tmux.conf`):
+## Configuration
 
-```tmux
-# Display vallow
-bind -r F display-popup -d '#{pane_current_path}' -w80% -h80% -E vallow
+`~/.config/vallow/config.json` (or `$XDG_CONFIG_HOME/vallow/config.json`,
+or the path in `VALLOW_CONFIG`):
+
+```json
+{
+  "theme": "nightingale",
+  "motion": "on",
+  "keybindings": { "panel.next": ["tab", "ctrl+l"] }
+}
 ```
 
-Reload with `tmux source ~/.config/tmux/tmux.conf`, then `prefix + F` inside
-any project pane. The popup runs vallow against that pane's directory and
-closes when you quit.
+- `theme`: `nightingale` (default), `terminal` (your terminal's own
+  colours, following light and dark), or one of 65 editor themes; `T`
+  previews them.
+- `motion`: `"off"` shows every animation's end state at once.
+  `VALLOW_MOTION=off` does the same for one run.
+- `keybindings`: a command id and the keys that replace its defaults.
+  The ids are in `src/ui/commands.ts`, such as `panel.next` or
+  `finding.open`.
 
-If the popup reports `command not found`, tmux's shell is missing your Go bin
-directory — use the absolute path in the binding, e.g.
-`-E ~/go/bin/vallow`.
+vallow remembers the panel, folds and filter per project in
+`$XDG_STATE_HOME/vallow/state.json`.
 
 ## Development
 
 ```sh
-go build -o vallow .   # local binary
-go test ./...
+npm start -- --root ~/dev/app    # run from source
+./.agents/verify.sh              # typecheck, build, tests
 ```
 
-Git hooks live in `.githooks/` (enable once per clone with
-`git config core.hooksPath .githooks`):
-
-- **pre-commit** — `gofmt -w` on staged Go files, auto re-staged
-- **pre-push** — fails on unformatted files, `go vet`, or failing tests
+Design and plans are in `docs/v2/`.

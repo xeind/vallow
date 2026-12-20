@@ -1,12 +1,8 @@
 #!/bin/sh
-# Checks for vallow. Go v1 and the TypeScript v2 live side by side until
-# v2 reaches parity (docs/v2/PLAN.md); both must pass.
+# Checks for vallow: typecheck, the build npm pack ships, the colour rule
+# and the tests. The Go version is at tag go-v1.
 set -e
 cd "$(dirname "$0")/.."
-
-echo "== go vet + test (v1)"
-go vet ./...
-go test ./...
 
 echo "== tsc (v2)"
 ./node_modules/.bin/tsc -p .
