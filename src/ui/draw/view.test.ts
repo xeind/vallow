@@ -11,6 +11,7 @@ import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
 import { vallowApp } from "../app.ts"
 import { nightingale } from "../theme/roles.ts"
+import { ancestryIdle } from "./ancestry.ts"
 import { wordChanges } from "./compare.ts"
 import { show } from "./model.ts"
 
@@ -33,15 +34,20 @@ function setup(columns: number, rows: number, result: RunResult | null = report(
   const t = createTestApp({ ...v.options, columns, rows })
   v.attach({ redraw: () => t.frame.redraw(), stop: () => {} }, async (fn) => fn())
   t.settle()
-  // commands run in a microtask (ux's dispatchKey): wait for them, then draw
+  // commands run in a microtask (ux's dispatchKey): wait for them, then
+  // for any ancestry the frame asked for, then draw
   const press = async (...keys: string[]) => {
     for (const k of keys) {
       t.press(k)
       await new Promise((r) => setImmediate(r))
+      await ancestryIdle()
       t.settle()
     }
+    await ancestryIdle()
+    t.frame.redraw()
+    t.settle()
   }
-  return { store, t, press, clock }
+  return { store, t, press, clock, v }
 }
 
 function matchesScreen(name: string, screen: string[]): void {
@@ -54,8 +60,9 @@ function matchesScreen(name: string, screen: string[]): void {
   assert.equal(got, readFileSync(path, "utf8"), `screen ${name} changed; UPDATE_SNAPSHOTS=1 rewrites it`)
 }
 
-test("80×24: three area panels, detail with stats and coloured code, status line", () => {
-  const { t } = setup(80, 24)
+test("80×24: the focused panel over the detail with stats and coloured code, status line", async () => {
+  const { t, press } = setup(80, 24)
+  await press()
   matchesScreen("start-80x24", t.screen())
   const s = t.screen().join("\n")
   for (const want of ["1 Dead Code", "2 Dupes", "3 Health", "@astrojs/mdx", "package.json:58", "Rule", "↵  open"])
@@ -135,7 +142,7 @@ test("a stale flag reads as its name and age", () => {
   assert.deepEqual(s.stats.find(([k]) => k === "Reasons"), ["Reasons", "single read site"])
 })
 
-const CLONE = "06b08d85" // dup:0a94ada5 in combined-v3.json, the biggest clone
+const CLONE = "06b08d85" // PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46 in combined-v3.json, the biggest clone
 
 test("an agent's focus jumps the selection, flashes the row and says how to go back", async () => {
   const { store, t } = setup(80, 24)
@@ -146,7 +153,7 @@ test("an agent's focus jumps the selection, flashes the row and says how to go b
   assert.ok(s.includes("agent moved focus · b back"), "toast")
   // the list row, not the Detail heading that shows the same name
   assert.ok(t.find("├─ ") && t.find("└─ "), "the jump unfolds the clone")
-  const row = t.find("▌1   ▾ dup:0a94ada5")
+  const row = t.find("▌1   ▾ PullQuoteCard.tsx:51")
   assert.ok(row, "the clone row is selected in the focused Dupes panel")
   const lit = t.cell(row.x + 7, row.y).bg
   t.advance(2000)
@@ -154,23 +161,37 @@ test("an agent's focus jumps the selection, flashes the row and says how to go b
   assert.equal(t.cell(row.x + 7, row.y).bg, nightingale.selection.toLowerCase())
 })
 
-test("200×60: notes badge the row, the thread sits under the stats, a mark tints its row", async () => {
-  const { store, t, press } = setup(200, 60)
+function withNoteAndMark(store: Store): void {
   store.dispatch({
     type: "note-added",
     note: { id: "n1", author: "agent", findingId: CLONE, body: "Both cards build the same quote block; extract a <Quote> component.", createdAt: new Date(T0 + 1000 - 5 * 60_000).toISOString() },
   })
   store.dispatch({ type: "mark-added", mark: { id: "m1", findingId: "47133868", tone: "warning", label: "check", createdAt: "" } })
+}
+
+test("200×60: notes badge the row and fill the notes column, a mark tints its row", async () => {
+  const { store, t, press } = setup(200, 60)
+  withNoteAndMark(store)
   await press("2")
   matchesScreen("agent-200x60", t.screen())
   const s = t.screen().join("\n")
-  for (const want of ["◆1", "Notes 1", "◆ agent  5m ago", "│ Both cards build", " check "]) assert.ok(s.includes(want), `missing ${want}`)
-  // the marked clone (span, not selected) rests on a warning tint
-  const span = t.find("span")
+  for (const want of ["◆1", "Notes  1", "◆ agent  5m ago", "│ Both cards build", " check "]) assert.ok(s.includes(want), `missing ${want}`)
+  assert.ok(!s.includes(" Notes 1 "), "the detail leaves the thread to the column")
+  // the marked clone (the Footer one, not selected) rests on a warning tint
+  const span = t.find("Footer.astro:99 ↔")
   assert.ok(span)
   assert.notEqual(t.cell(span.x, span.y).bg, "default")
   await press("n")
   assert.ok(!t.screen().join("\n").includes("◆1"), "n hides agent notes and their badge")
+})
+
+test("120×40: panels beside the detail; the thread sits under the stats", async () => {
+  const { store, t, press } = setup(120, 40)
+  withNoteAndMark(store)
+  await press("2")
+  matchesScreen("agent-120x40", t.screen())
+  const s = t.screen().join("\n")
+  for (const want of ["1 Dead Code", "2 Dupes", "3 Health", "Notes 1", "◆ agent  5m ago"]) assert.ok(s.includes(want), `missing ${want}`)
 })
 
 test("complexity takes its colour from fallow's severity, not from the thresholds it passed", () => {
@@ -185,9 +206,10 @@ test("complexity takes its colour from fallow's severity, not from the threshold
 // a copy of vallow.nvim's tests/fixture-health sources, which the audit report describes
 const HEALTH = "src/ui/draw/testdata/health"
 
-test("200×60 branch review: the header gives the verdict, introduced findings carry a +", () => {
+test("200×60 branch review: the header gives the verdict, introduced findings carry a +", async () => {
   const audit = parseAudit(readFileSync(`${here}../../engines/testdata/audit-3.33.1.json`, "utf8"))
-  const { t } = setup(200, 60, audit, HEALTH)
+  const { t, press } = setup(200, 60, audit, HEALTH)
+  await press()
   matchesScreen("audit-200x60", t.screen())
   assert.match(t.screen()[0] ?? "", /vs b9ebb20~1 · ✗ fail · 7 introduced · 49 files/)
   const fail = t.find("✗ fail")
@@ -199,7 +221,8 @@ test("200×60 branch review: the header gives the verdict, introduced findings c
 test("in a branch review, findings the branch inherited draw dim once i shows them", async () => {
   const base = report()
   const added = base.findings.find((f) => f.type === "complexity")?.id ?? ""
-  const { t, press } = setup(80, 24, { ...base, audit: { base: "main", verdict: "warn", changedFiles: 3, introduced: [added] } })
+  // 120 columns: the three panels side by side, so Health shows beside Dead Code
+  const { t, press } = setup(120, 30, { ...base, audit: { base: "main", verdict: "warn", changedFiles: 3, introduced: [added] } })
   assert.match(t.screen()[0] ?? "", /vs main · ! warn · 1 introduced · 3 files/)
   assert.ok(t.find("nothing introduced here"), "Dead Code says why it is empty")
   await press("i")
@@ -256,4 +279,71 @@ test("200×60: c compares two copies of a clone, the differing word picked out",
 test("wordChanges marks only the words that differ", () => {
   const w = wordChanges("export function formatReportOne(rows)", "export function formatReportTwo(rows)")
   assert.deepEqual(w, { left: [[16, 31]], right: [[16, 31]] })
+})
+
+test("40×12: one panel over the detail, a finding readable, ? help kept in the footer", async () => {
+  const audit = parseAudit(readFileSync(`${here}../../engines/testdata/audit-3.33.1.json`, "utf8"))
+  const { t, press } = setup(40, 12, audit, HEALTH)
+  await press()
+  matchesScreen("audit-40x12", t.screen())
+  const s = t.screen().join("\n")
+  for (const want of ["1 Dead 2 · 2 Dupes 1 · 3 Health 4", "useA", "Rule unused exports", "?  help"]) assert.ok(s.includes(want), `missing ${want}`)
+})
+
+test("help scrolls when it does not fit, and says there is more", async () => {
+  const { t, press } = setup(40, 12)
+  await press("?")
+  assert.ok(t.find("j ↓ more"))
+  const first = t.screen().join("\n")
+  await press("j", "j", "j", "j", "j", "j", "j", "j")
+  assert.notEqual(t.screen().join("\n"), first, "j scrolls the list")
+  assert.ok(t.find("MOVE"))
+})
+
+// SGR mouse reports, as a terminal sends them: x and y count from 1
+const sgr = (button: number, x: number, y: number, up = false) => `\x1b[<${button};${x + 1};${y + 1}${up ? "m" : "M"}`
+
+test("mouse: a click selects a row, a second click opens it, the wheel moves the list under it", async () => {
+  const audit = parseAudit(readFileSync(`${here}../../engines/testdata/audit-3.33.1.json`, "utf8"))
+  const { t, press, v } = setup(120, 40, audit, HEALTH)
+  const launched: string[] = []
+  v.ctx.launch = async (l) => {
+    launched.push(l.argv.join(" "))
+    return undefined
+  }
+  const row = t.find("formatReportOne")
+  assert.ok(row)
+  t.click(row.x, row.y)
+  await press()
+  assert.equal(v.ctx.view.panel, "health", "a click in Health focuses it")
+  assert.equal(v.ctx.view.panels.health.cursor, 1)
+  assert.ok(t.find("src/clone-one.ts:1"), "the detail follows the click")
+  t.click(row.x, row.y)
+  await press()
+  assert.equal(launched.length, 1, "a second click opens the finding")
+  assert.match(launched[0] ?? "", /clone-one\.ts/)
+
+  const dupes = t.find("2 Dupes")
+  assert.ok(dupes)
+  t.wheel(row.x, row.y, "down")
+  await press()
+  assert.equal(v.ctx.view.panels.health.cursor, 3, "the wheel moves Health by three rows, clamped")
+})
+
+test("mouse: dragging the divider resizes the panels; in the stacked layout a tab focuses its panel", async () => {
+  const { t, press } = setup(120, 40)
+  // the divider is the panels' right border: column 59 at 120 columns
+  assert.equal(t.cell(59, 1).text, "╮")
+  t.input(sgr(0, 59, 10))
+  t.input(sgr(32, 45, 10))
+  t.input(sgr(0, 45, 10, true))
+  await press()
+  assert.equal(t.cell(44, 1).text, "╮", "the panels end where the drag let go")
+
+  const narrow = setup(80, 24)
+  const tab = narrow.t.find("3 Health")
+  assert.ok(tab)
+  narrow.t.click(tab.x, tab.y)
+  await narrow.press()
+  assert.ok(narrow.t.find("updateEntry"), "Health shows after its tab is clicked")
 })

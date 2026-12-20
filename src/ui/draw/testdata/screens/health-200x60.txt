@@ -1,60 +1,60 @@
  ◆ vallow  src/ui/draw/testdata/project                                                                                                                             ✓ 8 findings · 41 ms   fallow 3.3.0
-╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ public/edge-glow.js:96 ─────────────────────────────────────────────────────────────────────────────────────────────╮
-│  test only dependencies 1                                                    ││  updateEntry                                                                                                         │
-│ 1   @astrojs/mdx                                                package.json ││                                                                                                                      │
-│                                                                              ││  File        public/edge-glow.js                                                                                     │
-│                                                                              ││  Cyclomatic  20                                                                                                      │
-│                                                                              ││  Cognitive   21                                                                                                      │
-│                                                                              ││  Lines       94                                                                                                      │
-│                                                                              ││  Severity    critical                                                                                                │
-│                                                                              ││  Exceeded    cognitive_crap                                                                                          │
-│                                                                              ││                                                                                                                      │
-│                                                                              ││   60 function helper58(x) { return x * 58 }                                                                          │
-│                                                                              ││   61 function helper59(x) { return x * 59 }                                                                          │
-│                                                                              ││   62 const STEP_60 = 60 * 0.5 // easing table                                                                        │
-│                                                                              ││   63 function helper61(x) { return x * 61 }                                                                          │
-│                                                                              ││   64 function helper62(x) { return x * 62 }                                                                          │
-│                                                                              ││   65 function helper63(x) { return x * 63 }                                                                          │
-│                                                                              ││   66 function helper64(x) { return x * 64 }                                                                          │
-│                                                                              ││   67 function helper65(x) { return x * 65 }                                                                          │
-│                                                                              ││   68 const STEP_66 = 66 * 0.5 // easing table                                                                        │
-╰──────────────────────────────────────────────────────────────────────────────╯│   69 function helper67(x) { return x * 67 }                                                                          │
-╭─ 2 Dupes  2 ─────────────────────────────────────────────────────────────────╮│   70 function helper68(x) { return x * 68 }                                                                          │
-│  Clones 2                                                                    ││   71 function helper69(x) { return x * 69 }                                                                          │
-│ 1   ▾ dup:0a94ada5                                             ×2 · 47 lines ││   72 function helper70(x) { return x * 70 }                                                                          │
-│     ├─ src/components/blog/PullQuoteCard.tsx                           51–94 ││   73 function helper71(x) { return x * 71 }                                                                          │
-│     └─ src/components/hero/HeroSection.tsx                             46–92 ││   74 const STEP_72 = 72 * 0.5 // easing table                                                                        │
-│ 2   ▸ span                                                     ×2 · 24 lines ││   75 function helper73(x) { return x * 73 }                                                                          │
-│                                                                              ││   76 function helper74(x) { return x * 74 }                                                                          │
-│                                                                              ││   77 function helper75(x) { return x * 75 }                                                                          │
-│                                                                              ││   78 function helper76(x) { return x * 76 }                                                                          │
-│                                                                              ││   79 function helper77(x) { return x * 77 }                                                                          │
-│                                                                              ││   80 const STEP_78 = 78 * 0.5 // easing table                                                                        │
-│                                                                              ││   81 function helper79(x) { return x * 79 }                                                                          │
-│                                                                              ││   82 function helper80(x) { return x * 80 }                                                                          │
-│                                                                              ││   83 function helper81(x) { return x * 81 }                                                                          │
-│                                                                              ││   84 function helper82(x) { return x * 82 }                                                                          │
-│                                                                              ││   85 function helper83(x) { return x * 83 }                                                                          │
-│                                                                              ││   86 const STEP_84 = 84 * 0.5 // easing table                                                                        │
-│                                                                              ││   87 function helper85(x) { return x * 85 }                                                                          │
-╰──────────────────────────────────────────────────────────────────────────────╯│   88 function helper86(x) { return x * 86 }                                                                          │
-╭─ 3 Health  5 ────────────────────────────────────────────────────────────────╮│   89 function helper87(x) { return x * 87 }                                                                          │
-│  Complex Functions 2  Hotspots 2  Refactor Targets 1                         ││   90 function helper88(x) { return x * 88 }                                                                          │
-│▌1 ● updateEntry                                          public/edge-glow.js ││   91 function helper89(x) { return x * 89 }                                                                          │
-│ 2 ● ProjectGrid                                   …/sections/ProjectGrid.tsx ││   92 const STEP_90 = 90 * 0.5 // easing table                                                                        │
-│                                                                              ││   93 function helper91(x) { return x * 91 }                                                                          │
-│                                                                              ││   94                                                                                                                 │
-│                                                                              ││   95 /** Moves one entry toward its target and returns whether it still moves. */                                    │
-│                                                                              ││▌  96 export function updateEntry(entry, now) {                                                                       │
-│                                                                              ││▌  97   if (!entry.active) return false                                                                               │
-│                                                                              ││▌  98   const dt = Math.min(64, now - entry.last)                                                                     │
-│                                                                              ││▌  99   entry.last = now                                                                                              │
-│                                                                              ││▌ 100   for (const side of ["top", "right", "bottom", "left"]) {                                                      │
-│                                                                              ││▌ 101     if (entry[side] > 0.01) entry[side] *= 0.92                                                                 │
-│                                                                              ││▌ 102     else entry[side] = 0                                                                                        │
-│                                                                              ││▌ 103   }                                                                                                             │
-│                                                                              ││▌ 104   return entry.top + entry.right + entry.bottom + entry.left > 0                                                │
-│                                                                              ││▌ 105 }                                                                                                               │
-│                                                                              ││▌ 106                                                                                                                 │
-╰───────────────────────────────────────────────────────────────────── 1 of 2 ─╯╰─────────────────────────────────────────────────────────────────────────────────────────────────────── edge-glow.js ─╯
+╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ public/edge-glow.js:96 ─────────────────────────────────────────────────────╮╭─ Notes  0 ───────────────────────────╮
+│  test only dependencies 1                                                    ││  updateEntry                                                                 ││ No notes yet. An agent adds them     │
+│ 1   @astrojs/mdx                                                package.json ││                                                                              ││ with `vallow session note add`; ]n   │
+│                                                                              ││  File        public/edge-glow.js                                             ││ jumps between them.                  │
+│                                                                              ││  Cyclomatic  20                                                              ││                                      │
+│                                                                              ││  Cognitive   21                                                              ││                                      │
+│                                                                              ││  Lines       94                                                              ││                                      │
+│                                                                              ││  Severity    critical                                                        ││                                      │
+│                                                                              ││  Exceeded    cognitive_crap                                                  ││                                      │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││ edge-glow.js › helper59()                                      61–106 of 106 ││                                      │
+│                                                                              ││   61 function helper59(x) { return x * 59 }                                  ││                                      │
+│                                                                              ││   62 const STEP_60 = 60 * 0.5 // easing table                                ││                                      │
+│                                                                              ││   63 function helper61(x) { return x * 61 }                                  ││                                      │
+│                                                                              ││   64 function helper62(x) { return x * 62 }                                  ││                                      │
+│                                                                              ││   65 function helper63(x) { return x * 63 }                                  ││                                      │
+│                                                                              ││   66 function helper64(x) { return x * 64 }                                  ││                                      │
+│                                                                              ││   67 function helper65(x) { return x * 65 }                                  ││                                      │
+│                                                                              ││   68 const STEP_66 = 66 * 0.5 // easing table                                ││                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯│   69 function helper67(x) { return x * 67 }                                  ││                                      │
+╭─ 2 Dupes  2 ─────────────────────────────────────────────────────────────────╮│   70 function helper68(x) { return x * 68 }                                  ││                                      │
+│  Clones 2                                                                    ││   71 function helper69(x) { return x * 69 }                                  ││                                      │
+│ 1   ▾ PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46                ×2 · 47 lines ││   72 function helper70(x) { return x * 70 }                                  ││                                      │
+│     ├─ src/components/blog/PullQuoteCard.tsx                           51–94 ││   73 function helper71(x) { return x * 71 }                                  ││                                      │
+│     └─ src/components/hero/HeroSection.tsx                             46–92 ││   74 const STEP_72 = 72 * 0.5 // easing table                                ││                                      │
+│ 2   ▸ Footer.astro:99 ↔ design.astro:131                       ×2 · 24 lines ││   75 function helper73(x) { return x * 73 }                                  ││                                      │
+│                                                                              ││   76 function helper74(x) { return x * 74 }                                  ││                                      │
+│                                                                              ││   77 function helper75(x) { return x * 75 }                                  ││                                      │
+│                                                                              ││   78 function helper76(x) { return x * 76 }                                  ││                                      │
+│                                                                              ││   79 function helper77(x) { return x * 77 }                                  ││                                      │
+│                                                                              ││   80 const STEP_78 = 78 * 0.5 // easing table                                ││                                      │
+│                                                                              ││   81 function helper79(x) { return x * 79 }                                  ││                                      │
+│                                                                              ││   82 function helper80(x) { return x * 80 }                                  ││                                      │
+│                                                                              ││   83 function helper81(x) { return x * 81 }                                  ││                                      │
+│                                                                              ││   84 function helper82(x) { return x * 82 }                                  ││                                      │
+│                                                                              ││   85 function helper83(x) { return x * 83 }                                  ││                                      │
+│                                                                              ││   86 const STEP_84 = 84 * 0.5 // easing table                                ││                                      │
+│                                                                              ││   87 function helper85(x) { return x * 85 }                                  ││                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯│   88 function helper86(x) { return x * 86 }                                  ││                                      │
+╭─ 3 Health  5 ────────────────────────────────────────────────────────────────╮│   89 function helper87(x) { return x * 87 }                                  ││                                      │
+│  Complex Functions 2  Hotspots 2  Refactor Targets 1                         ││   90 function helper88(x) { return x * 88 }                                  ││                                      │
+│▌1 ● updateEntry                                          public/edge-glow.js ││   91 function helper89(x) { return x * 89 }                                  ││                                      │
+│ 2 ● ProjectGrid                                   …/sections/ProjectGrid.tsx ││   92 const STEP_90 = 90 * 0.5 // easing table                                ││                                      │
+│                                                                              ││   93 function helper91(x) { return x * 91 }                                  ││                                      │
+│                                                                              ││   94                                                                         ││                                      │
+│                                                                              ││   95 /** Moves one entry toward its target and returns whether it still moves││                                      │
+│                                                                              ││▌  96 export function updateEntry(entry, now) {                               ││                                      │
+│                                                                              ││▌  97   if (!entry.active) return false                                       ││                                      │
+│                                                                              ││▌  98   const dt = Math.min(64, now - entry.last)                             ││                                      │
+│                                                                              ││▌  99   entry.last = now                                                      ││                                      │
+│                                                                              ││▌ 100   for (const side of ["top", "right", "bottom", "left"]) {              ││                                      │
+│                                                                              ││▌ 101     if (entry[side] > 0.01) entry[side] *= 0.92                         ││                                      │
+│                                                                              ││▌ 102     else entry[side] = 0                                                ││                                      │
+│                                                                              ││▌ 103   }                                                                     ││                                      │
+│                                                                              ││▌ 104   return entry.top + entry.right + entry.bottom + entry.left > 0        ││                                      │
+│                                                                              ││▌ 105 }                                                                       ││                                      │
+│                                                                              ││▌ 106                                                                         ││                                      │
+╰───────────────────────────────────────────────────────────────────── 1 of 2 ─╯╰─────────────────────────────────────────────────────────────── edge-glow.js ─╯╰──────────────────────────────────────╯
   ↵  open   a  actions   /  filter   r  refresh   ?  help   q  quit

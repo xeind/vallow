@@ -11,9 +11,12 @@ import { ink } from "../theme/roles.ts"
 import { drawHeader, drawHelp, drawStatus } from "./chrome.ts"
 import { rememberDelegated } from "./delegation.ts"
 import { drawDetail } from "./detail.ts"
+import { drawNotes } from "./notes.ts"
 import { drawAreaPanel } from "./list.ts"
 
-const MODE_BADGE: Record<Mode, string> = { normal: "", filter: "filter", menu: "actions", help: "keys" }
+// a mode without its own word shows its name, so a new mode still says where keys go
+const MODE_BADGE: Partial<Record<Mode, string>> = { normal: "", menu: "actions", help: "keys", palette: "commands" }
+const badgeOf = (m: Mode): string => MODE_BADGE[m] ?? m
 
 export const MIN_COLUMNS = 40
 export const MIN_ROWS = 12
@@ -35,6 +38,20 @@ export interface ViewContext {
   /** Wall clock in ms. */
   now: number
   redraw: () => void
+  /** Which scrollbars show: those of a list or preview that just moved. */
+  scrolling?: { preview: boolean; panels: Partial<Record<Panel, boolean>> }
+  /** The panels' width after the user dragged the divider; the bucket's default when undefined. */
+  listColumns?: number
+}
+
+/** Width buckets: under 100 columns one panel sits over the detail; from 160 a notes column joins. */
+export type Bucket = "narrow" | "medium" | "wide"
+export const NARROW_BELOW = 100
+export const WIDE_FROM = 160
+const NOTES_W = 40
+
+export function bucketOf(columns: number): Bucket {
+  return columns < NARROW_BELOW ? "narrow" : columns >= WIDE_FROM ? "wide" : "medium"
 }
 
 /** Columns for the area panels: half up to 120 columns, then 40% and at least 60. */
@@ -42,18 +59,46 @@ export function listWidth(columns: number): number {
   return columns <= 120 ? Math.floor(columns / 2) : Math.max(60, Math.floor(columns * 0.4))
 }
 
-interface Layout {
+export interface Layout {
+  bucket: Bucket
   header: Rect
+  /** In the narrow bucket all three share one rect, and only the focused panel draws. */
   panels: Record<Panel, Rect>
   detail: Rect
+  /** The wide bucket's notes column. */
+  notes?: Rect
   status: Rect
+  /** The column between the panels and the detail that a drag moves; undefined when stacked. */
+  divider?: number
 }
 
-export function layout(screen: Rect): Layout | undefined {
+/**
+ * Where everything goes. `listColumns` is the panels' width after a drag
+ * of the divider; it is kept between 30 columns and the detail's 40.
+ */
+export function layout(screen: Rect, listColumns?: number): Layout | undefined {
   if (screen.columns < MIN_COLUMNS || screen.rows < MIN_ROWS) return undefined
   const [header, body, status] = split(screen, "rows", [1, -1, 1])
   if (!header || !body || !status) return undefined
-  const [left, detail] = split(body, "columns", [listWidth(screen.columns), -1])
+  const bucket = bucketOf(screen.columns)
+
+  if (bucket === "narrow") {
+    // the focused panel over the detail; the panel keeps at least 3 list rows
+    const top = Math.max(6, Math.floor(body.rows * 0.42))
+    const [list, detail] = split(body, "rows", [top, -1])
+    if (!list || !detail) return undefined
+    return { bucket, header, panels: { "dead-code": list, dupes: list, health: list }, detail, status }
+  }
+
+  let main = body
+  let notes: Rect | undefined
+  if (bucket === "wide") {
+    const [m, n] = split(body, "columns", [-1, NOTES_W])
+    if (m && n) [main, notes] = [m, n]
+  }
+  const want = listColumns ?? listWidth(screen.columns)
+  const lw = Math.max(30, Math.min(want, main.columns - 40))
+  const [left, detail] = split(main, "columns", [lw, -1])
   if (!left || !detail) return undefined
   // equal thirds whatever has the focus: panels never resize on a switch
   const third = Math.floor(left.rows / 3)
@@ -65,17 +110,17 @@ export function layout(screen: Rect): Layout | undefined {
     panels[p] = { x: left.x, y, columns: left.columns, rows: h }
     y += h
   })
-  return { header, panels, detail, status }
+  return { bucket, header, panels, detail, status, divider: left.x + left.columns, ...(notes ? { notes } : {}) }
 }
 
 /** Rows a panel's list shows: its box, less the borders and the chip line. */
-export function listRows(screen: Rect, panel: Panel): number {
-  const l = layout(screen)
+export function listRows(screen: Rect, panel: Panel, listColumns?: number): number {
+  const l = layout(screen, listColumns)
   return l ? Math.max(1, l.panels[panel].rows - 3) : 1
 }
 
 export function view(frame: Frame, session: Session, v: ViewState, c: ViewContext): void {
-  const l = layout(frame.rect)
+  const l = layout(frame.rect, c.listColumns)
   if (!l) {
     const msg = `terminal too small: need ${MIN_COLUMNS}×${MIN_ROWS}`
     const r = center(frame.rect, Math.min(frame.rect.columns, msg.length), 1)
@@ -85,8 +130,13 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
   drawHeader(frame, l.header, { session, fixed: c.fixed, now: c.now, watching: v.watching })
   const flash = c.flash.at(frame)
   rememberDelegated(session)
-  for (const p of PANELS) drawAreaPanel(frame, l.panels[p], p, { session, view: v, flash, now: c.now })
-  drawDetail(frame, l.detail, { session, view: v, redraw: c.redraw, now: c.now })
-  drawStatus(frame, l.status, { session, hints: c.footer, toast: liveToast(v.toasts, c.now), mode: v.keyPrefix ? `${v.keyPrefix}…` : MODE_BADGE[modeOf(v)] })
-  if (v.overlay === "help") drawHelp(frame, c.help)
+  const stacked = l.bucket === "narrow"
+  for (const p of PANELS) {
+    if (stacked && p !== v.panel) continue
+    drawAreaPanel(frame, l.panels[p], p, { session, view: v, flash, now: c.now, tabs: stacked, scrolling: c.scrolling?.panels[p] ?? false })
+  }
+  drawDetail(frame, l.detail, { session, view: v, redraw: c.redraw, now: c.now, scrolling: c.scrolling?.preview ?? false, thread: !l.notes })
+  if (l.notes) drawNotes(frame, l.notes, { session, view: v, now: c.now })
+  drawStatus(frame, l.status, { session, hints: c.footer, toast: liveToast(v.toasts, c.now), mode: v.keyPrefix ? `${v.keyPrefix}…` : badgeOf(modeOf(v)) })
+  if (v.overlay === "help") drawHelp(frame, c.help, v.helpScroll)
 }

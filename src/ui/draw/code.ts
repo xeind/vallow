@@ -2,14 +2,14 @@
 // palette's syntax roles. Files are read and coloured once per change on
 // disk (path + mtime), so a re-run after an edit shows the new code.
 import { readFileSync, statSync } from "node:fs"
-import { extname, isAbsolute, join } from "node:path"
+import { basename, extname, isAbsolute, join } from "node:path"
 import { createJavaScriptRawEngine } from "@shikijs/engine-javascript/raw"
 import astro from "@shikijs/langs-precompiled/astro"
 import css from "@shikijs/langs-precompiled/css"
 import json from "@shikijs/langs-precompiled/json"
 import tsx from "@shikijs/langs-precompiled/tsx"
 import { codeToTokensBase, createShikiPrimitive, type ShikiPrimitive, type ThemedToken } from "@shikijs/primitive"
-import { type Frame, type Rect, text } from "tui"
+import { type Frame, type Rect, text, widthOf } from "tui"
 import type { Location } from "../../core/types.ts"
 import { ink, mix, palette } from "../theme/roles.ts"
 import { SYNTAX_THEME_NAME, syntaxTheme } from "../theme/syntax.ts"
@@ -87,16 +87,33 @@ export interface PreviewOptions {
   offset: number
   /** The colour of the bar beside the finding's lines. */
   mark: `#${string}`
+  /**
+   * A header row that stays on top while the code scrolls: the file, what
+   * the top line sits inside, and the lines shown. Given the crumb for a line.
+   */
+  sticky?: (line: number) => string
 }
 
-/** Draws the preview in r. Returns the file's line count, or -1 when it cannot be read. */
-export function drawPreview(frame: Frame, r: Rect, o: PreviewOptions): number {
-  if (r.rows <= 0 || o.at.path === "") return 0
+/** Which lines the preview shows, for a scrollbar: none when the file cannot be read. */
+export interface Shown {
+  total: number
+  /** First line shown, from 1. */
+  start: number
+  rows: number
+  /** Where the code starts on screen, under the sticky header. */
+  top: number
+}
+
+/** Draws the preview in r. */
+export function drawPreview(frame: Frame, area: Rect, o: PreviewOptions): Shown | undefined {
+  if (area.rows <= 0 || o.at.path === "") return undefined
   const src = loadSource(o.root, o.at.path)
   if (!src) {
-    text(frame, r.x + 1, r.y, `cannot read ${o.at.path}`, ink(frame, { fg: "dim" }), r)
-    return -1
+    text(frame, area.x + 1, area.y, `cannot read ${o.at.path}`, ink(frame, { fg: "dim" }), area)
+    return undefined
   }
+  const sticky = o.sticky && area.rows >= 6
+  const r = sticky ? { ...area, y: area.y + 1, rows: area.rows - 1 } : area
   const total = src.lines.length
   const first = Math.max(1, o.at.line)
   // a file that shrank since the run gets no hit line rather than a wrong one
@@ -129,5 +146,15 @@ export function drawPreview(frame: Frame, r: Rect, o: PreviewOptions): number {
       x = text(frame, x, y, t.content, ink(frame, { fg, bold: (fs & FONT_BOLD) !== 0, italic: (fs & FONT_ITALIC) !== 0, ...bg }), line)
     }
   }
-  return total
+  const shown = Math.min(r.rows, total - start + 1)
+  if (sticky && o.sticky) {
+    const head = { ...area, rows: 1 }
+    text(frame, area.x, area.y, " ".repeat(area.columns), ink(frame, { bg: "surface" }), head)
+    let x = text(frame, area.x + 1, area.y, basename(o.at.path), ink(frame, { fg: "accent", bg: "surface", bold: true }), head)
+    const crumb = o.sticky(start)
+    if (crumb) x = text(frame, x, area.y, ` › ${crumb}`, ink(frame, { fg: "text", bg: "surface" }), head)
+    const lines = ` ${start}–${start + shown - 1} of ${total} `
+    text(frame, Math.max(x + 1, area.x + area.columns - widthOf(lines)), area.y, lines, ink(frame, { fg: "dim", bg: "surface" }), head)
+  }
+  return { total, start, rows: shown, top: r.y }
 }

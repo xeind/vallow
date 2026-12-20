@@ -7,7 +7,8 @@ import { ink, mix, palette } from "../theme/roles.ts"
 import { type FixedMotion, fixedAt } from "../motion/fixed.ts"
 import { waveCells } from "../motion/wave.ts"
 import { fit } from "./list.ts"
-import { drawPanel } from "./panel.ts"
+import { count } from "./model.ts"
+import { drawPanel, drawScrollbar } from "./panel.ts"
 import type { HelpEntry } from "../commands.ts"
 import type { Toast } from "../state.ts"
 
@@ -52,15 +53,21 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
     if (run.state === "running") pieces.push({ text: "   ", style: 0 })
     const [mark, role] = audit.verdict === "fail" ? ["✗", "bad" as const] : audit.verdict === "warn" ? ["!", "warn" as const] : ["✓", "good" as const]
     const n = audit.introduced.length
-    pieces.push({ text: `vs ${audit.base || "merge base"} · `, style: ink(frame, { fg: "dim" }) })
+    pieces.push({ text: `vs ${audit.base || "merge base"} · `, style: ink(frame, { fg: "dim" }), drop: 1 })
     pieces.push({ text: `${mark} ${audit.verdict}`, style: ink(frame, { fg: role, bold: true }) })
     pieces.push({ text: " · ", style: ink(frame, { fg: "dim" }) })
-    pieces.push({ text: `${n} introduced`, style: ink(frame, { fg: n > 0 ? role : "dim", bold: n > 0 }) })
-    pieces.push({ text: ` · ${audit.changedFiles} file${audit.changedFiles === 1 ? "" : "s"}`, style: ink(frame, { fg: "dim" }), drop: 1 })
+    pieces.push({ text: `${count(n)} introduced`, style: ink(frame, { fg: n > 0 ? role : "dim", bold: n > 0 }) })
+    pieces.push({ text: ` · ${audit.changedFiles} file${audit.changedFiles === 1 ? "" : "s"}`, style: ink(frame, { fg: "dim" }), drop: 2 })
   } else if (run.state === "done" && s.result) {
     const n = s.result.findings.length
     pieces.push({ text: "✓", style: ink(frame, { fg: "good" }) })
-    pieces.push({ text: ` ${n} finding${n === 1 ? "" : "s"} · ${seconds(run.durationMs)}`, style: ink(frame, { fg: "dim" }) })
+    pieces.push({ text: ` ${count(n)} finding${n === 1 ? "" : "s"} · ${seconds(run.durationMs)}`, style: ink(frame, { fg: "dim" }) })
+  }
+  // fallow could not read everything: counts are a floor, and nothing reads as fixed
+  const degraded = (s.result?.diagnostics ?? []).filter((d) => d.degradesAnalysis).length
+  if (degraded > 0) {
+    pieces.push({ text: `   ⚠ ${degraded}`, style: ink(frame, { fg: "warn", bold: true }) })
+    pieces.push({ text: ` warning${degraded === 1 ? "" : "s"}: analysis incomplete`, style: ink(frame, { fg: "warn" }), drop: 1 })
   }
 
   const fixed = fixedIds(s).length
@@ -71,12 +78,12 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
     pieces.push({ text: "   ", style: 0 })
     pieces.push({ text: ` ▲ ${f.shown} fixed `, style: ink(frame, { fg, bg, bold: true }) })
   }
-  if (s.result?.engineVersion) pieces.push({ text: `   fallow ${s.result.engineVersion}`, style: ink(frame, { fg: "faint" }), drop: 2 })
+  if (s.result?.engineVersion) pieces.push({ text: `   fallow ${s.result.engineVersion}`, style: ink(frame, { fg: "faint" }), drop: 3 })
 
   // the project path keeps at least PATH_MIN columns
   const PATH_MIN = 12
   const width = () => pieces.reduce((n, p) => n + widthOf(p.text), 0)
-  for (let rank = 2; rank >= 1 && x + 2 + PATH_MIN + 2 + width() > r.x + r.columns - 1; rank--) {
+  for (let rank = 3; rank >= 1 && x + 2 + PATH_MIN + 2 + width() > r.x + r.columns - 1; rank--) {
     for (let i = pieces.length - 1; i >= 0; i--) if (pieces[i]?.drop === rank) pieces.splice(i, 1)
   }
   const w = width()
@@ -108,15 +115,34 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
   const msgW = Math.min(widthOf(msg), Math.floor(r.columns / 2))
   const limit = r.x + r.columns - (msgW > 0 ? msgW + 3 : 1)
   let x = r.x + 1
+  // the mode badge never drops: it says where keys go
   if (c.mode) x = text(frame, x, r.y, ` ${c.mode} `, ink(frame, { fg: "surface", bg: "accent", bold: true }), r) + 1
-  for (const h of c.hints) {
+  for (const h of fitHints(c.hints, limit - x)) {
     const keys = h.keys[0] ?? ""
-    const w = widthOf(keys) + 2 + widthOf(h.label) + 3
-    if (x + w > limit) break
     x = text(frame, x, r.y, ` ${keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), r)
     x = text(frame, x, r.y, ` ${h.label}  `, ink(frame, { fg: "dim" }), r)
   }
   if (msgW > 0) text(frame, r.x + r.columns - 1 - msgW, r.y, truncate(msg, msgW), ink(frame, { fg: role }), r)
+}
+
+const hintWidth = (h: HelpEntry): number => widthOf(h.keys[0] ?? "") + 2 + widthOf(h.label) + 3
+/** Keys that lead to every other key: they drop last. */
+const lasting = (h: HelpEntry): boolean => h.keys.some((k) => k === "?" || k === "esc")
+
+/**
+ * The hints that fit in `room` columns, in their table order. Each drops
+ * whole, the lowest place first, and `?` and `esc` only when nothing else
+ * is left to drop.
+ */
+export function fitHints(hints: readonly HelpEntry[], room: number): HelpEntry[] {
+  const keep = new Set(hints)
+  const used = () => [...keep].reduce((n, h) => n + hintWidth(h), 0)
+  const order = [...hints.filter((h) => !lasting(h)).reverse(), ...hints.filter(lasting).reverse()]
+  for (const h of order) {
+    if (used() <= room) break
+    keep.delete(h)
+  }
+  return hints.filter((h) => keep.has(h))
 }
 
 interface HelpLine {
@@ -125,8 +151,20 @@ interface HelpLine {
   label: string
 }
 
-/** The help overlay, built from the command table, grouped; two columns when one does not fit. */
-export function drawHelp(frame: Frame, entries: HelpEntry[]): void {
+interface HelpPlan {
+  rect: Rect
+  /** Columns of lines; one column that scrolls when the columns do not fit the screen. */
+  columns: HelpLine[][]
+  keyW: number
+  colW: number
+  /** Rows of lines the box shows. */
+  visible: number
+  /** How far the one column can scroll; 0 when everything shows. */
+  maxScroll: number
+}
+
+/** Where the help overlay goes and how it splits: columns while they fit, else one scrolling column. */
+export function planHelp(screen: Rect, entries: HelpEntry[]): HelpPlan {
   const groups: string[] = []
   for (const e of entries) if (!groups.includes(e.group)) groups.push(e.group)
   const blocks: HelpLine[][] = groups.map((g) => [
@@ -136,7 +174,7 @@ export function drawHelp(frame: Frame, entries: HelpEntry[]): void {
   const keyW = entries.reduce((m, e) => Math.max(m, widthOf(e.keys.join(" "))), 0) + 2
   const labelW = entries.reduce((m, e) => Math.max(m, widthOf(e.label)), 0)
   const colW = keyW + labelW
-  const maxRows = frame.rect.rows - 6
+  const maxRows = Math.max(1, screen.rows - 6)
 
   // fill columns block by block; a group never splits
   const columns: HelpLine[][] = [[]]
@@ -146,27 +184,40 @@ export function drawHelp(frame: Frame, entries: HelpEntry[]): void {
     if (col.length > 0) col.push({ kind: "gap", keys: "", label: "" })
     col.push(...b)
   }
-  const tall = columns.reduce((m, c) => Math.max(m, c.length), 0)
-  const w = Math.min(frame.rect.columns - 2, Math.max(36, columns.length * (colW + 4) + 2))
-  const h = Math.min(frame.rect.rows - 2, tall + 4)
-  const r = center(frame.rect, w, h)
+  const fits = columns.length * (colW + 4) + 2 <= screen.columns - 2 && columns.every((c) => c.length <= maxRows)
+  const plan = fits ? columns : [blocks.flatMap((b, i): HelpLine[] => (i > 0 ? [{ kind: "gap", keys: "", label: "" }, ...b] : b))]
+  const tall = plan.reduce((m, c) => Math.max(m, c.length), 0)
+  const w = Math.min(screen.columns - 2, Math.max(36, plan.length * (colW + 4) + 2))
+  const h = Math.min(screen.rows - 2, tall + 4)
+  const visible = Math.max(1, h - 3)
+  return { rect: center(screen, w, h), columns: plan, keyW, colW, visible, maxScroll: Math.max(0, tall - visible) }
+}
+
+/** The help overlay, built from the command table, grouped; it scrolls by `scroll` rows when it does not fit. */
+export function drawHelp(frame: Frame, entries: HelpEntry[], scroll = 0): void {
+  const p = planHelp(frame.rect, entries)
+  const r = p.rect
+  const top = Math.max(0, Math.min(scroll, p.maxScroll))
   for (let y = r.y; y < r.y + r.rows; y++) text(frame, r.x, y, " ".repeat(r.columns), 0, r)
+  const more = p.maxScroll > 0 ? `${top < p.maxScroll ? "j ↓ more" : "k ↑ back"} · ` : ""
   const inner = drawPanel(frame, r, {
     border: palette.accent as `#${string}`,
     title: [{ text: "Keys", style: ink(frame, { fg: "accent", bold: true }) }],
-    footer: [{ text: "esc close", style: ink(frame, { fg: "dim" }) }],
+    footer: [{ text: `${more}esc close`, style: ink(frame, { fg: "dim" }) }],
   })
-  columns.forEach((col, ci) => {
-    const x0 = inner.x + 2 + ci * (colW + 4)
-    const box = { x: x0, y: inner.y + 1, columns: Math.min(colW + 2, inner.x + inner.columns - x0), rows: inner.rows - 1 }
-    col.forEach((l, i) => {
+  p.columns.forEach((col, ci) => {
+    const x0 = inner.x + 2 + ci * (p.colW + 4)
+    const box = { x: x0, y: inner.y + 1, columns: Math.min(p.colW + 2, inner.x + inner.columns - x0), rows: Math.min(p.visible, inner.rows - 1) }
+    col.slice(top, top + box.rows).forEach((l, i) => {
       const y = box.y + i
       if (l.kind === "group") text(frame, box.x, y, l.label.toUpperCase(), ink(frame, { fg: "dim", bold: true }), box)
       if (l.kind === "entry") {
         text(frame, box.x, y, l.keys, ink(frame, { fg: "accent" }), box)
-        text(frame, box.x + keyW, y, l.label, ink(frame, { fg: "text" }), box)
+        text(frame, box.x + p.keyW, y, l.label, ink(frame, { fg: "text" }), box)
       }
     })
   })
+  const tall = p.columns[0]?.length ?? 0
+  if (p.maxScroll > 0) drawScrollbar(frame, r.x + r.columns - 1, inner.y + 1, p.visible, tall, top + 1, p.visible, palette.accent as `#${string}`)
 }
 

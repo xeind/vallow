@@ -1,24 +1,24 @@
  ◆ vallow  src/ui/draw/testdata/project     ✓ 8 findings · 41 ms   fallow 3.3.0
 ╭─ 1 D╭─ Keys ───────────────────────────────────────────────────────────╮─────╮
 │  tes│                                                                  │     │
-│▌1   │  PANELS                           FINDING                        │     │
-│     │  ⇥         next panel             ↵         open                 │ies  │
+│▌1   │  PANELS                           FINDING                        │json │
+│     │  ⇥         next panel             ↵         open                 │     │
 │     │  ⇧⇥        previous panel         a         actions              │     │
 │     │  1         Dead Code              s         suppress             │     │
-│     │  2         Dupes                  y         copy path:line       │-c…  │
-╰─────│  3         Health                                                │     │
-╭─ 2 D│  l → J     next group             VIEW                           │     │
-│  Clo│  h ← K     previous group         n         hide agent notes     │     │
-│ 1   │                                   /         filter               │     │
-│ 2   │  MOVE                             w         watch                │     │
-│     │  j ↓       down                                                  │     │
-│     │  k ↑       up                     APP                            │     │
-╰─────│  ctrl+d    half page down         r         refresh              │     │
-╭─ 3 H│  ctrl+u    half page up           ?         help                 │     │
-│  Com│  g         first                  q ctrl+c  quit                 │",   │
-│ 1 ● │  G         last                                                  │     │
-│ 2 ● │  ]         scroll preview down                                   │     │
-│     │  [         scroll preview up                                     │     │
-│     │                                                                  │     │
+│     │  2         Dupes                  y         copy path:line       │     │
+│     │  3         Health                                                │     │
+╰─────│  l → J     next group             VIEW                           │f 1 ─╯
+╭─ pac│  h ← K     previous group         n         hide agent notes     │─────╮
+│  @as│                                   /         filter               │     │
+│     │  MOVE                             w         watch                │     │
+│  Rul│  j ↓       down                                                  │     │
+│  Fil│  k ↑       up                     APP                            │     │
+│  Lin│  ctrl+d    half page down         r         refresh              │     │
+│  Fix│  ctrl+u    half page up           :         commands             │     │
+│     │  g         first                  ?         help                 │     │
+│   57│  G         last                   q ctrl+c  quit                 │     │
+│▌  58│  ]         scroll preview down                                   │     │
+│   59│  [         scroll preview up                                     │     │
+│   60│                                                                  │     │
 ╰─────╰────────────────────────────────────────────────────── esc close ─╯son ─╯
   keys   ?  close   q  quit

@@ -54,20 +54,25 @@ function stats(pairs: [string, string | number | undefined][]): [string, string]
   return pairs.filter(([, v]) => v !== undefined && v !== "" && v !== 0 && v !== "0").map(([k, v]) => [k, String(v)])
 }
 
+const NUMBER = new Intl.NumberFormat("en")
+export const count = (n: number): string => NUMBER.format(n)
+
 export const human = (rule: string): string => rule.replaceAll("-", " ").replaceAll("_", " ")
 const range = (l: Location) => `${l.line}–${l.endLine ?? l.line}`
 
 /**
- * Names for the clones of a session, biggest first, as Dupes lists them:
- * fallow reuses suggested names across distinct clones, so repeats get "·2".
- * Also each clone's identity colour index.
+ * Names for the clones of a session, biggest first, as Dupes lists them,
+ * with "·2" on a repeat, and each clone's identity colour index.
  */
 export function cloneNames(s: Session): Map<string, { name: string; ident: number }> {
   const clones = (s.result?.findings ?? []).flatMap((f) => (f.type === "clone" ? [f] : [])).sort((a, b) => b.lines - a.lines)
   const seen = new Map<string, number>()
   const out = new Map<string, { name: string; ident: number }>()
   clones.forEach((c, i) => {
-    const base = c.suggestedName ?? c.fingerprint
+    // fallow's suggested name is often a stray token ("push", "at") or missing
+    const [a, b] = c.instances
+    const more = c.instances.length > 2 ? ` +${c.instances.length - 2}` : ""
+    const base = a && b ? `${basename(a.path)}:${a.line} ↔ ${basename(b.path)}:${b.line}${more}` : (c.suggestedName ?? c.fingerprint)
     const n = (seen.get(base) ?? 0) + 1
     seen.set(base, n)
     out.set(c.id, { name: n > 1 ? `${base} ·${n}` : base, ident: i })
@@ -118,6 +123,7 @@ export function show(row: Row, names: Map<string, { name: string; ident: number 
         ident,
         folds: true,
         stats: stats([
+          ["Name", f.suggestedName],
           ["Lines", f.lines],
           ["Tokens", f.tokens],
           ...f.instances.map((l, k): [string, string] => [`Loc ${k + 1}`, `${l.path}:${range(l)}`]),

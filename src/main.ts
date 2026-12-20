@@ -1,8 +1,9 @@
+#!/usr/bin/env node
 // The vallow entry point. `vallow session …` and `vallow skill …` are the
 // CLI; anything else opens the TUI on a project:
 //
 //   vallow [--root DIR] [--fallow CMD] [--input REPORT.json] [-- fallow args]
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { runCli } from "./cli/index.ts"
 import { createStore } from "./core/store.ts"
@@ -70,7 +71,8 @@ async function main(argv: string[]): Promise<number> {
     ;(o === USAGE ? process.stdout : process.stderr).write(`${o}\n`)
     return o === USAGE ? 0 : 2
   }
-  const root = resolve(o.root)
+  // the real path, so a typed --root and a cd'ed one read the same (macOS: /tmp is /private/tmp)
+  const root = existsSync(o.root) ? realpathSync(resolve(o.root)) : resolve(o.root)
   const fallow = fallowEngine(o.fallow)
   const engine = o.input
     ? reportEngine(resolve(o.input), o.base !== undefined)

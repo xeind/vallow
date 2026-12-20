@@ -16,11 +16,20 @@ export function ancestryOf(root: string, at: Location, onLoad: () => void): Ance
   if (hit === "loading") return undefined
   if (hit) return hit
   cache.set(key, "loading")
-  ancestryChain(path, at.line, at.endLine ?? at.line)
+  const done = ancestryChain(path, at.line, at.endLine ?? at.line)
     .catch((): Ancestor[] => [])
     .then((chain) => {
       cache.set(key, chain)
+      pending.delete(done)
       onLoad()
     })
+  pending.add(done)
   return undefined
+}
+
+const pending = new Set<Promise<void>>()
+
+/** Settles once every chain asked for so far has arrived: tests wait on it before reading the screen. */
+export async function ancestryIdle(): Promise<void> {
+  while (pending.size > 0) await Promise.all(pending)
 }

@@ -3,10 +3,10 @@ import { type Frame, type Rect, text, truncate, widthOf } from "tui"
 import type { Mark, Panel, Session } from "../../core/types.ts"
 import { groupsOf, PANELS, rowsOf, selectedIndex, type ViewState } from "../state.ts"
 import { areaColor, identity, ink, markColor, mix, palette, severityColor, type Role } from "../theme/roles.ts"
-import { chipTitle, cloneNames, groupSummary, type Shown, show } from "./model.ts"
+import { chipTitle, cloneNames, count as num, groupSummary, type Shown, show } from "./model.ts"
 import { waveCells } from "../motion/wave.ts"
 import { ghostsOf, type RowWork, workOf } from "./delegation.ts"
-import { drawPanel, type Segment } from "./panel.ts"
+import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
 
 export const PANEL_NAMES: Record<Panel, string> = { "dead-code": "Dead Code", dupes: "Dupes", health: "Health" }
 
@@ -26,13 +26,13 @@ function chips(frame: Frame, r: Rect, session: Session, panel: Panel, active: nu
     if (i === active)
       return [
         { text: ` ${chipTitle(g)} `, style: ink(frame, { fg: focused ? "onSelection" : "text", bg: on, bold: true }) },
-        { text: String(count), style: ink(frame, { fg: worst ? sev : focused ? "onSelection" : "text", bg: on, bold: true }) },
+        { text: num(count), style: ink(frame, { fg: worst ? sev : focused ? "onSelection" : "text", bg: on, bold: true }) },
         { text: " ", style: ink(frame, { bg: on }) },
         { text: " ", style: 0 },
       ]
     return [
       { text: `${chipTitle(g)} `, style: ink(frame, { fg: "dim" }) },
-      { text: String(count), style: ink(frame, { fg: sev }) },
+      { text: num(count), style: ink(frame, { fg: sev }) },
       { text: "  ", style: 0 },
     ]
   })
@@ -156,6 +156,42 @@ export interface ListContext {
   flash: { findingId: string; level: number }
   /** Wall clock in ms, for ghosts of fixed findings. */
   now: number
+  /** Stacked layout: this panel's title names all three, so the others can be reached. */
+  tabs?: boolean
+  /** Whether the list just moved: its scrollbar shows. */
+  scrolling?: boolean
+}
+
+const SHORT_NAMES: Record<Panel, string> = { "dead-code": "Dead", dupes: "Dupes", health: "Health" }
+
+export interface Tab {
+  panel: Panel
+  /** "1 Dead Code", "1 Dead" or "1". */
+  name: string
+  count: string
+  /** Columns before the name: the separator, or 0 for the first. */
+  gap: number
+}
+
+/** The three panels as tabs in one title, long names, short ones, or numbers: whichever fits. */
+export function panelTabs(session: Session, columns: number): Tab[] {
+  const count = (p: Panel) => num(groupsOf(session, p).reduce((n, g) => n + g.findings.length, 0))
+  const build = (name: (p: Panel) => string, sep: number): Tab[] =>
+    PANELS.map((p, i) => ({ panel: p, name: `${i + 1}${name(p)}`, count: ` ${count(p)}`, gap: i > 0 ? sep : 0 }))
+  const width = (t: Tab[]) => t.reduce((n, x) => n + x.gap + widthOf(x.name) + widthOf(x.count), 0)
+  for (const t of [build((p) => ` ${PANEL_NAMES[p]}`, 3), build((p) => ` ${SHORT_NAMES[p]}`, 3)]) if (width(t) <= columns) return t
+  return build(() => "", 1)
+}
+
+/** Columns of the title the tabs start at, after "╭─ ". */
+export const TABS_INDENT = 3
+
+function tabSegments(frame: Frame, tabs: Tab[], focused: Panel): Segment[] {
+  return tabs.flatMap((t): Segment[] => [
+    ...(t.gap > 0 ? [{ text: t.gap === 3 ? " · " : " ", style: ink(frame, { fg: "faint" }) }] : []),
+    { text: t.name, style: ink(frame, { fg: t.panel === focused ? (areaColor(t.panel) as `#${string}`) : "dim", bold: t.panel === focused }) },
+    { text: t.count, style: ink(frame, { fg: t.panel === focused ? "text" : "dim" }) },
+  ])
 }
 
 /** Draws one area panel in r. */
@@ -169,10 +205,12 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
   const area = areaColor(panel) as `#${string}`
   const total = groups.reduce((n, g) => n + g.findings.length, 0)
 
-  const title: Segment[] = [
-    { text: `${PANELS.indexOf(panel) + 1} ${PANEL_NAMES[panel]}`, style: ink(frame, { fg: area, bold: focused }) },
-    { text: `  ${total}`, style: ink(frame, { fg: "dim" }) },
-  ]
+  const title: Segment[] = c.tabs
+    ? tabSegments(frame, panelTabs(session, r.columns - 6), panel)
+    : [
+        { text: `${PANELS.indexOf(panel) + 1} ${PANEL_NAMES[panel]}`, style: ink(frame, { fg: area, bold: focused }) },
+        { text: `  ${num(total)}`, style: ink(frame, { fg: "dim" }) },
+      ]
   if (focused && (view.filter.text || view.filter.editing))
     title.push({ text: `  /${view.filter.text}${view.filter.editing ? "▌" : ""}`, style: ink(frame, { fg: "accent" }) })
   const score = session.result?.healthScore
@@ -181,7 +219,7 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
     title.push({ text: `  ● ${score.score} ${score.grade}`, style: ink(frame, { fg: role }) })
   }
   const footer: Segment[] =
-    focused && rows.length > 0 ? [{ text: `${cursor + 1} of ${rows.length}`, style: ink(frame, { fg: "dim" }) }] : []
+    focused && rows.length > 0 ? [{ text: `${num(cursor + 1)} of ${num(rows.length)}`, style: ink(frame, { fg: "dim" }) }] : []
   const inner = drawPanel(frame, r, { border: focused ? area : (palette.faint as `#${string}`), title, footer })
   if (inner.rows <= 0) return
 
@@ -252,6 +290,7 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
     })
   }
 
+  if (c.scrolling) drawScrollbar(frame, r.x + r.columns - 1, list.y, list.rows, rows.length, start + 1, Math.min(list.rows, rows.length), area)
   drawGhosts(frame, list, list.y + Math.min(rows.length - start, list.rows), session, panel, c.now, numW)
 }
 

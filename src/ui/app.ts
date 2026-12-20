@@ -1,15 +1,17 @@
 // The app loop: draws the Session and the ViewState, sends keys to ux's
 // command table, and redraws when the store changes or something moves.
-import { type AppOptions, type Frame, runApp } from "tui"
+import { type AppOptions, type Frame, type Key, runApp } from "tui"
 import { rerun, type Store } from "../core/store.ts"
-import type { Engine } from "../core/types.ts"
+import type { Engine, Panel } from "../core/types.ts"
 import { loadConfig } from "../config/config.ts"
-import { type AppControl, bindCommands, type Command, commands, type Ctx, dispatchKey, followFocus, footerHints, helpEntries, toast } from "./commands.ts"
+import { type AppControl, bindCommands, type Command, commands, type Ctx, dispatchKey, followFocus, footerHints, helpEntries, modeOf, toast } from "./commands.ts"
+import { planHelp } from "./draw/chrome.ts"
+import { hitAt } from "./draw/hit.ts"
 import { listRows, TOAST_MS, view } from "./draw/view.ts"
 import { createFixedMotion } from "./motion/fixed.ts"
 import { createFlash } from "./motion/flash.ts"
 import { WAVE_TICK_MS } from "./motion/wave.ts"
-import { initialView, selectedRow, type ViewState } from "./state.ts"
+import { initialView, PANELS, rowsOf, selectedIndex, selectedRow, type ViewState } from "./state.ts"
 
 export interface AppDeps {
   store: Store
@@ -52,7 +54,8 @@ export function vallowApp(deps: AppDeps): VallowApp {
   const app: AppControl = {
     quit: () => screen.stop(),
     copy: (text) => frame?.copy(text),
-    listRows: () => (frame ? listRows(frame.rect, current.panel) : 10),
+    listRows: () => (frame ? listRows(frame.rect, current.panel, listColumns) : 10),
+    helpMaxScroll: () => (frame ? planHelp(frame.rect, helpEntries(ctx)).maxScroll : 0),
     handOff: (fn) => handOff(fn),
   }
   const ctx: Ctx = {
@@ -78,12 +81,14 @@ export function vallowApp(deps: AppDeps): VallowApp {
     view(f) {
       frame = f
       view(f, deps.store.get(), current, {
+        scrolling: scrolling(),
         help: helpEntries(ctx),
         footer: footerHints(ctx),
         fixed,
         flash,
         now: now(),
         redraw,
+        ...(listColumns !== undefined ? { listColumns } : {}),
       })
       // the wave and the elapsed time move while fallow runs or an agent works, and stop after
       const s = deps.store.get()
@@ -94,7 +99,105 @@ export function vallowApp(deps: AppDeps): VallowApp {
           redraw()
         }, WAVE_TICK_MS)
     },
-    keys: (key) => dispatchKey(key, ctx).handled,
+    keys: (key) => (key.name === "mouse" ? pointer(key) : dispatchKey(key, ctx).handled),
+    mouse: true,
+  }
+
+  // ── scrollbars ────────────────────────────────────────────────────────
+  // A scrollbar shows while its list or preview moves and SCROLLBAR_MS after.
+  const SCROLLBAR_MS = 2000
+  const moved: { preview: number; panels: Partial<Record<Panel, number>> } = { preview: -Infinity, panels: {} }
+  let seen = { preview: current.previewScroll, panels: current.panels }
+  let barTimer: ReturnType<typeof setTimeout> | undefined
+  function scrolling(): { preview: boolean; panels: Partial<Record<Panel, boolean>> } {
+    const t = now()
+    if (current.previewScroll !== seen.preview) moved.preview = t
+    for (const p of PANELS) {
+      const a = current.panels[p]
+      const b = seen.panels[p]
+      if (a.cursor !== b.cursor || a.offset !== b.offset) moved.panels[p] = t
+    }
+    seen = { preview: current.previewScroll, panels: current.panels }
+    const live = (at: number | undefined) => at !== undefined && t - at < SCROLLBAR_MS
+    const out = { preview: live(moved.preview), panels: Object.fromEntries(PANELS.map((p) => [p, live(moved.panels[p])])) }
+    // one more frame when the last bar is due to hide
+    const last = Math.max(moved.preview, ...PANELS.map((p) => moved.panels[p] ?? -Infinity))
+    if (barTimer) clearTimeout(barTimer)
+    barTimer = t - last < SCROLLBAR_MS ? setTimeout(redraw, SCROLLBAR_MS - (t - last) + 20) : undefined
+    barTimer?.unref()
+    return out
+  }
+
+  // ── the mouse ─────────────────────────────────────────────────────────
+  // Clicks and the wheel act through the same ViewState fields and commands
+  // as the keys; the panels' width after a divider drag is the app's own.
+  let listColumns: number | undefined
+  let dragging = false
+  const WHEEL_ROWS = 3
+
+  function run(id: string): void {
+    const cmd = (ctx.commands ?? commands).find((c) => c.id === id)
+    if (cmd?.enabled(ctx)) void cmd.run(ctx)
+  }
+
+  /** Moves a panel's cursor to `index`, scrolling its list only as far as needed. */
+  function select(panel: Panel, index: number): void {
+    const s = deps.store.get()
+    const n = rowsOf(s, { ...current, panel }, panel).length
+    if (n === 0) return
+    const cursor = Math.max(0, Math.min(index, n - 1))
+    const page = frame ? listRows(frame.rect, panel, listColumns) : 10
+    const cur = current.panels[panel]
+    const offset = Math.min(Math.max(cur.offset, cursor - page + 1), cursor)
+    ctx.setView({ ...current, panels: { ...current.panels, [panel]: { ...cur, cursor, offset } }, previewScroll: 0 })
+  }
+
+  const FOCUS: Record<Panel, string> = { "dead-code": "panel.dead-code", dupes: "panel.dupes", health: "panel.health" }
+
+  function pointer(key: Key): boolean {
+    const m = key.mouse
+    if (!m || !frame) return false
+    if (dragging) {
+      if (m.action === "drag" || m.action === "move") {
+        listColumns = Math.max(1, m.x)
+        redraw()
+      } else if (m.action === "release") dragging = false
+      return true
+    }
+    // overlays and the filter take keys first; the mouse leaves them alone
+    if (modeOf(current) !== "normal") return false
+    const s = deps.store.get()
+    const hit = hitAt(frame.rect, s, current, m.x, m.y, listColumns)
+    if (m.action === "scroll-up" || m.action === "scroll-down") {
+      const d = m.action === "scroll-up" ? -WHEEL_ROWS : WHEEL_ROWS
+      if (hit.kind === "row" || hit.kind === "panel" || hit.kind === "tab") {
+        const p = hit.panel
+        select(p, selectedIndex(s, { ...current, panel: p }, p) + d)
+      } else if (hit.kind === "preview" && selectedRow(s, current)) {
+        ctx.setView({ ...current, previewScroll: current.previewScroll + d })
+      }
+      return true
+    }
+    if (m.action !== "press" || m.button !== "left") return hit.kind !== "none"
+    switch (hit.kind) {
+      case "divider":
+        dragging = true
+        return true
+      case "tab":
+      case "panel":
+        if (hit.panel !== current.panel) run(FOCUS[hit.panel])
+        return true
+      case "row":
+        // a click selects; a click on the selected row opens it
+        if (hit.panel === current.panel && hit.index === selectedIndex(s, current)) run("finding.open")
+        else {
+          if (hit.panel !== current.panel) run(FOCUS[hit.panel])
+          select(hit.panel, hit.index)
+        }
+        return true
+      default:
+        return false
+    }
   }
 
   // ux's followFocus moves the selection when focus is set from outside (an

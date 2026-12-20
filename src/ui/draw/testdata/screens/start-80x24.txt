@@ -1,24 +1,24 @@
  ◆ vallow  src/ui/draw/testdata/project     ✓ 8 findings · 41 ms   fallow 3.3.0
-╭─ 1 Dead Code  1 ─────────────────────╮╭─ package.json:58 ────────────────────╮
-│  test only dependencies 1            ││  @astrojs/mdx                        │
-│▌1   @astrojs/mdx        package.json ││                                      │
-│                                      ││  Rule        test only dependencies  │
-│                                      ││  File        package.json            │
-│                                      ││  Line        58                      │
-│                                      ││  Fixes       move-to-dev, add-to-c…  │
-╰───────────────────────────── 1 of 1 ─╯│                                      │
-╭─ 2 Dupes  2 ─────────────────────────╮│   50     "pkg-39": "^1.39.0",        │
-│  Clones 2                            ││   51     "pkg-40": "^1.40.0",        │
-│ 1   ▸ dup:0a94ada5     ×2 · 47 lines ││   52     "pkg-41": "^1.41.0",        │
-│ 2   ▸ span             ×2 · 24 lines ││   53     "pkg-42": "^1.42.0",        │
-│                                      ││   54     "pkg-43": "^1.43.0",        │
-│                                      ││   55     "pkg-44": "^1.44.0",        │
-╰──────────────────────────────────────╯│   56     "pkg-45": "^1.45.0",        │
-╭─ 3 Health  5 ────────────────────────╮│   57     "astro": "^5.0.0",          │
-│  Complex Functions 2  Hotspots 2  …  ││▌  58     "@astrojs/mdx": "^4.0.0",   │
-│ 1 ● updateEntry       …/edge-glow.js ││   59     "react": "^19.0.0"          │
-│ 2 ● ProjectGrid      ProjectGrid.tsx ││   60   }                             │
-│                                      ││   61 }                               │
-│                                      ││   62                                 │
-╰──────────────────────────────────────╯╰─────────────────────── package.json ─╯
+╭─ 1 Dead Code 1 · 2 Dupes 2 · 3 Health 5 ─────────────────────────────────────╮
+│  test only dependencies 1                                                    │
+│▌1   @astrojs/mdx                                                package.json │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰───────────────────────────────────────────────────────────────────── 1 of 1 ─╯
+╭─ package.json:58 ────────────────────────────────────────────────────────────╮
+│  @astrojs/mdx                                                                │
+│                                                                              │
+│  Rule        test only dependencies                                          │
+│  File        package.json                                                    │
+│  Line        58                                                              │
+│  Fixes       move-to-dev, add-to-config                                      │
+│                                                                              │
+│   57     "astro": "^5.0.0",                                                  │
+│▌  58     "@astrojs/mdx": "^4.0.0",                                           │
+│   59     "react": "^19.0.0"                                                  │
+│   60   }                                                                     │
+╰─────────────────────────────────────────────────────────────── package.json ─╯
   ↵  open   a  actions   /  filter   r  refresh   ?  help   q  quit

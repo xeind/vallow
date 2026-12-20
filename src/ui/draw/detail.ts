@@ -9,8 +9,8 @@ import { ancestryOf } from "./ancestry.ts"
 import { drawPreview } from "./code.ts"
 import { drawCompare } from "./compare.ts"
 import { fit } from "./list.ts"
-import { cloneNames, show } from "./model.ts"
-import { drawPanel, type Segment } from "./panel.ts"
+import { cloneNames, human, show } from "./model.ts"
+import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
 
 const KEY_W = 12
 
@@ -58,6 +58,31 @@ export interface DetailContext {
   redraw: () => void
   /** Wall clock in ms, for the age of notes. */
   now: number
+  /** Whether the preview scrolled in the last moment: its scrollbar shows. */
+  scrolling?: boolean
+  /** False when the notes column shows the thread instead. */
+  thread?: boolean
+}
+
+const isPath = (v: string): boolean => v.includes("/") && !v.includes(" ")
+
+/** A path in lines of at most `columns`, broken after a slash where it can, mid-name where it must. */
+export function wrapPath(path: string, columns: number): string[] {
+  const lines: string[] = []
+  let line = ""
+  for (const piece of path.split(/(?<=\/)/)) {
+    if (line && widthOf(line + piece) > columns) {
+      lines.push(line)
+      line = ""
+    }
+    line += piece
+    while (widthOf(line) > columns) {
+      lines.push(line.slice(0, columns))
+      line = line.slice(columns)
+    }
+  }
+  if (line) lines.push(line)
+  return lines
 }
 
 /** "just now", "5m ago", "3h ago", "2d ago". */
@@ -85,9 +110,21 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   if (inner.rows <= 0) return
   const box = { x: inner.x + 1, y: inner.y, columns: inner.columns - 2, rows: inner.rows }
   const end = box.y + box.rows
+  const warnings = (c.session.result?.diagnostics ?? []).filter((d) => d.degradesAnalysis)
   if (!row || !at) {
     const msg = c.session.result ? "nothing selected" : ""
     text(frame, box.x, box.y, msg, ink(frame, { fg: "dim" }), box)
+    // with nothing to show, fallow's warnings say why the list may be short
+    let y = box.y + 2
+    for (const d of warnings) {
+      if (y >= end) break
+      text(frame, box.x, y++, `⚠ ${d.path ?? "."} · ${human(d.code)}`, ink(frame, { fg: "warn", bold: true }), box)
+      for (const line of wrap(d.message, Math.max(8, box.columns - 2))) {
+        if (y >= end) break
+        text(frame, box.x + 2, y++, line, ink(frame, { fg: "dim" }), box)
+      }
+      y++
+    }
     return
   }
   const s = show(row, cloneNames(c.session))
@@ -99,6 +136,26 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   const hx = text(frame, box.x, y, ` ${fit(s.title, box.columns - 2 - markW)} `, ink(frame, { fg: "text", bg: mix(palette.surface, area, 0.28), bold: true }), box)
   if (mark)
     text(frame, hx + 1, y, ` ${mark.label ?? mark.tone} `, ink(frame, { fg: palette.surface as `#${string}`, bg: markColor(mark.tone), bold: true }), box)
+  // one line on fallow's warnings: this finding's file may not have been read
+  // a pane too short for it leaves the warning to the header
+  if (warnings.length > 0 && box.rows >= 4 && y + 1 < end) {
+    const first = warnings[0]
+    const more = warnings.length > 1 ? ` (+${warnings.length - 1})` : ""
+    text(frame, box.x + 1, y + 1, fit(`⚠ analysis incomplete: ${first?.path ?? "."} · ${human(first?.code ?? "")}${more}`, box.columns - 1), ink(frame, { fg: "warn" }), box)
+    y += 1
+  }
+
+  // a short panel gives one summary line instead of the table: the first stat
+  if (box.rows < 8) {
+    const [k, v] = s.stats[0] ?? ["", ""]
+    if (k && y + 1 < end) {
+      const x = text(frame, box.x + 1, y + 1, `${k} `, ink(frame, { fg: "dim" }), box)
+      text(frame, x, y + 1, fit(v, box.x + box.columns - x), ink(frame, { fg: statRole(k, v) }), box)
+    }
+    if (y + 3 < end)
+      drawPreview(frame, { x: inner.x, y: y + 3, columns: inner.columns, rows: end - y - 3 }, { root: c.session.root, at, offset: c.view.previewScroll, mark: area })
+    return
+  }
   y += 2
 
   // stats on a raised surface, a clean rectangle sized to the widest line;
@@ -107,19 +164,23 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   const valW = Math.max(0, box.columns - KEY_W - 2)
   const tableW = Math.min(box.columns, stats.reduce((m, [, v]) => Math.max(m, KEY_W + widthOf(v) + 2), 0))
   for (const [k, v] of stats) {
-    const line = { x: box.x, y, columns: tableW, rows: 1 }
     const role = statRole(k, v)
-    text(frame, box.x, y, " ".repeat(tableW), ink(frame, { bg: "surface" }), line)
-    text(frame, box.x + 1, y, k, ink(frame, { fg: "dim", bg: "surface" }), line)
-    text(frame, box.x + 1 + KEY_W, y, fit(v, valW), ink(frame, { fg: role, bg: "surface", bold: role === "bad" }), line)
-    y++
+    // a long path wraps at its slashes, so the directory and the extension both show
+    const parts = isPath(v) && widthOf(v) > valW ? wrapPath(v, valW).slice(0, Math.max(1, end - y - 5)) : [fit(v, valW)]
+    parts.forEach((part, i) => {
+      const line = { x: box.x, y, columns: tableW, rows: 1 }
+      text(frame, box.x, y, " ".repeat(tableW), ink(frame, { bg: "surface" }), line)
+      if (i === 0) text(frame, box.x + 1, y, k, ink(frame, { fg: "dim", bg: "surface" }), line)
+      text(frame, box.x + 1 + KEY_W, y, part, ink(frame, { fg: role, bg: "surface", bold: role === "bad" }), line)
+      y++
+    })
   }
 
   // the note thread, newest last; when it does not fit, the oldest go first
   const notes = c.session.notes.filter(
     (n) => n.findingId === row.finding.id && (n.author === "user" || c.view.agentNotesShown),
   )
-  if (notes.length > 0 && y + 7 < end) {
+  if (c.thread !== false && notes.length > 0 && y + 7 < end) {
     y++
     const blocks = notes.map((n) => ({ n, body: wrap(n.body, Math.max(8, box.columns - 2)) }))
     const budget = end - y - 5
@@ -178,10 +239,13 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   // a complex function's bar runs the length of the function
   const f = row.finding
   const span = f.type === "complexity" && f.lineCount > 0 ? { ...at, endLine: at.line + f.lineCount - 1 } : at
-  drawPreview(frame, { x: inner.x, y, columns: inner.columns, rows: end - y }, {
+  const shown = drawPreview(frame, { x: inner.x, y, columns: inner.columns, rows: end - y }, {
     root: c.session.root,
     at: span,
     offset: c.view.previewScroll,
     mark: area,
+    // what the top line sits inside, from the same tree-sitter walk as a clone's ancestry
+    sticky: (line) => ancestryOf(c.session.root, { path: at.path, line, endLine: line }, c.redraw)?.at(-1)?.label ?? "",
   })
+  if (shown && c.scrolling) drawScrollbar(frame, r.x + r.columns - 1, shown.top, shown.rows, shown.total, shown.start, shown.rows, area)
 }

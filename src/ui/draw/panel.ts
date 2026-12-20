@@ -65,3 +65,12 @@ export function drawPanel(frame: Frame, r: Rect, o: PanelOptions): Rect {
   text(frame, right, bottom, "╯", b)
   return { x: r.x + 1, y: r.y + 1, columns: r.columns - 2, rows: r.rows - 2 }
 }
+
+/** A scrollbar thumb over a border column; `start` counts from 1. */
+export function drawScrollbar(frame: Frame, x: number, top: number, rows: number, total: number, start: number, shown: number, color: `#${string}`): void {
+  if (rows <= 0 || total <= shown) return
+  const size = Math.max(1, Math.round((rows * shown) / total))
+  const pos = Math.round(((start - 1) / Math.max(1, total - shown)) * (rows - size))
+  const style = ink(frame, { fg: color })
+  for (let i = 0; i < size; i++) text(frame, x, top + Math.min(rows - 1, pos + i), "┃", style)
+}
