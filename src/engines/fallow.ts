@@ -10,11 +10,12 @@ import { ENGINE, parseReport } from "./convert.ts"
 import { issueType, parseExplanation } from "./explain.ts"
 import { fixPreview } from "./fix.ts"
 import { parseFlags } from "./flags.ts"
+import { ignoreEdit, readConfig } from "./ignore.ts"
 import { parseInspection } from "./inspect.ts"
 import { runFallow } from "./run.ts"
 import { suppressEdit } from "./suppress.ts"
 import { parseTrace, traceArgs } from "./trace.ts"
-import type { Explanation, FixPreview, Inspection, SuppressResult, Trace, TraceTarget, VersionCheck } from "./types.ts"
+import type { Explanation, FixPreview, IgnoreResult, IgnoreScope, Inspection, SuppressResult, Trace, TraceTarget, VersionCheck } from "./types.ts"
 import { checkVersion, supports } from "./version.ts"
 
 export { parseReport } from "./convert.ts"
@@ -34,6 +35,8 @@ export interface FallowEngine extends Engine {
   audit(root: string, opts: AuditOptions): Promise<RunResult>
   flags(root: string, opts: RunOptions): Promise<FlagFinding[]>
   trace(root: string, target: TraceTarget, opts?: Pick<RunOptions, "signal">): Promise<Trace>
+  /** The fallow config edit that ignores `finding` in `scope`. Writes nothing. */
+  ignore(root: string, finding: Finding, scope: IgnoreScope): Promise<IgnoreResult>
   /** What `fallow fix` would change, made in a temp copy; `findings` fill each plan's `findingId`. */
   fixPreview(root: string, opts?: Pick<RunOptions, "signal"> & { findings?: readonly Finding[] }): Promise<FixPreview>
   /** `file` is relative to `root`. */
@@ -115,6 +118,8 @@ export function fallowEngine(command = "fallow"): FallowEngine {
       const text = await runFallow(command, traceArgs(target), { root, ...(opts?.signal ? { signal: opts.signal } : {}) })
       return parsing(() => parseTrace(target.type, text))
     },
+
+    ignore: async (root, finding, scope) => ignoreEdit(finding, scope, await readConfig(root)),
 
     fixPreview: (root, opts) => fixPreview(command, root, opts),
 

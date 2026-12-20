@@ -71,6 +71,11 @@ export type TraceTarget =
   | { type: "dependency"; name: string }
   | { type: "path"; from: string; to: string }
 
+export type IgnoreScope = "export" | "file" | "dependency"
+
+/** The edit to the fallow config that ignores a finding. `edit.path` is relative to the root; `before` is "" for a new file. */
+export type IgnoreResult = { ok: true; summary: string; edit: FileEdit } | { ok: false; reason: string }
+
 /** One fix `fallow fix` plans. `type` is fallow's own: remove_export, remove_dependency, add_ignore_exports, skipped. */
 export interface FixPlan {
   /** The dead-code finding the fix removes, when one of the findings passed in matches. */
