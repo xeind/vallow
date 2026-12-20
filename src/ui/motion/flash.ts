@@ -1,7 +1,7 @@
 // A short highlight on a row the selection jumped to: full at once, then
 // fading over FLASH_MS. Asks for frames only while it fades.
 import { easeIn, type Frame } from "tui"
-import { type Clock, createClock, createShots } from "./clock.ts"
+import { type Clock, createShots } from "./clock.ts"
 
 export const FLASH_MS = 1200
 
@@ -12,7 +12,7 @@ export interface Flash {
   at(frame: Frame): { findingId: string; level: number }
 }
 
-export function createFlash(clock: Clock = createClock({ mode: "on", redraw: () => {} })): Flash {
+export function createFlash(clock: Clock): Flash {
   const shots = createShots<string>(clock)
   let findingId = ""
   return {

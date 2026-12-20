@@ -79,6 +79,10 @@ picks colours.
 - **Frames:** `waveCells(t, n)` unchanged. Next frame in 80 ms.
 - **Off:** `waveCells(0, n)`; header timer ticks once a second.
 - **Change:** the 80 ms timer moves from `app.ts` into `motion.loop()`.
+- **Direction (wave 3):** each cell takes its next pose `i / cells` of a
+  hold after the cell to its left, so every step ripples left to right,
+  the way the crest moves. Before, the right-hand cells changed first and
+  a slow refresh showed only a right-to-left ripple (`wave.test.ts`).
 
 ### 2. "N fixed" count-up (exists, Wave 1)
 - **Trigger:** `fixedIds(s).length` rises.
@@ -163,7 +167,10 @@ picks colours.
   into motion; ui keeps `ghostsOf` for the data and asks motion for `life`.
 
 ### 10. Agent note pulse
-- **Trigger:** the count of agent notes on a finding rises.
+- **Trigger:** an agent note or reply with a new id appears on a finding.
+  Ids, not counts, so a reply that lands as another agent note goes
+  still pulses. Resolving or reopening a thread, and the user's own
+  notes, do not pulse.
 - **Duration:** 600 ms, two pulses: `level = sin²(π t / 300 ms)`.
 - **Frames:** `level` for that finding's `◆N` badge; ui brightens the
   badge background by it.
@@ -225,9 +232,8 @@ modules, so a measurement now would repeat the baseline.
 
 - **ux:** a `motion` key in the config. Done (`Config.motion`).
 - **ui:** wire `createMotion` in app.ts, then read the levels in draw/.
-  Posted in REQUESTS.md with the call sites. After it lands, motion
-  deletes `WAVE_TICK_MS` and the default clocks in `fixed.ts` and
-  `flash.ts`.
+  Done; `WAVE_TICK_MS` and the default clocks in `fixed.ts` and
+  `flash.ts` are deleted.
 
 ## Open choices
 

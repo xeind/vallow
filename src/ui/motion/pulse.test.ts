@@ -5,7 +5,14 @@ import { createClock } from "./clock.ts"
 import { deadCode, drive, finished } from "./harness.ts"
 import { createPulseMotion, PULSE_MS } from "./pulse.ts"
 
-const note = (id: string, author: Note["author"]): Note => ({ id, author, findingId: "a", body: "x", createdAt: "" })
+const note = (id: string, author: Note["author"], extra: Partial<Note> = {}): Note => ({
+  id,
+  author,
+  findingId: "a",
+  body: "x",
+  createdAt: "",
+  ...extra,
+})
 const withNotes = (notes: Note[]): Session => ({ ...finished([deadCode("a")]), notes })
 
 function setup(mode: "on" | "off", first: Session) {
@@ -47,6 +54,28 @@ test("a new agent note pulses the badge twice over PULSE_MS, then rests", () => 
   const drawn = d.frames.length
   d.step(2000)
   assert.equal(d.frames.length, drawn)
+})
+
+test("an agent reply to the user's comment pulses the badge", () => {
+  const { d, set } = setup("on", withNotes([note("u1", "user")]))
+  set(withNotes([note("u1", "user"), note("r1", "agent", { replyTo: "u1" })]))
+  d.step(PULSE_MS / 4)
+  assert.ok(d.last() > 0.9, String(d.last()))
+})
+
+test("a reply that lands as another agent note goes still pulses", () => {
+  const { d, set } = setup("on", withNotes([note("n1", "agent")]))
+  set(withNotes([note("r1", "agent", { replyTo: "u1" })]))
+  d.step(PULSE_MS / 4)
+  assert.ok(d.last() > 0.9, String(d.last()))
+})
+
+test("resolving a thread does not pulse", () => {
+  const reply = note("r1", "agent", { replyTo: "u1" })
+  const { d, set } = setup("on", withNotes([note("u1", "user"), reply]))
+  set(withNotes([note("u1", "user", { resolvedAt: "now" }), reply]))
+  d.step(PULSE_MS / 4)
+  assert.equal(d.last(), 0)
 })
 
 test("the user's own note does not pulse", () => {

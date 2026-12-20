@@ -35,8 +35,9 @@ export function waveCells(t: number, cells: number): WaveCell[] {
   const n = 2 * cells
   const cols: number[] = []
   for (let i = 0; i < cells; i++) {
-    const lag = (HOLD * i) / cells
-    cols.push(...comet(Math.floor((t + lag) / HOLD) * HOLD - lag, n).slice(2 * i, 2 * i + 2))
+    // cell i takes its next pose i/cells of a hold later, so each step ripples left to right
+    const delay = (HOLD * i) / cells
+    cols.push(...comet(Math.floor((t - delay) / HOLD) * HOLD + delay, n).slice(2 * i, 2 * i + 2))
   }
   const out: WaveCell[] = []
   for (let i = 0; i < cells; i++) {
@@ -53,6 +54,3 @@ export function waveCells(t: number, cells: number): WaveCell[] {
   }
   return out
 }
-
-/** How often the wave needs a frame while it runs, in ms: a cell changes every HOLD / cells. */
-export const WAVE_TICK_MS = 80
