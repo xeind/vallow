@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const previewContext = 9 // lines above/below the finding
@@ -465,10 +466,7 @@ func (m Model) preview(sel *row, w, h int) string {
 
 	var b strings.Builder
 	for n := start; n <= end; n++ {
-		text := styled[n-1]
-		if lipgloss.Width(text) > w-7 {
-			text = truncate(plain[n-1], w-7) // drop ANSI rather than slice mid-escape
-		}
+		text := ansi.Truncate(styled[n-1], w-7, "…")
 		if n == hit {
 			b.WriteString(sHitLine.Render(fmt.Sprintf("▌%4d ", n)))
 			b.WriteString(sHitLine.Render(truncate(plain[n-1], w-7)))

@@ -178,6 +178,28 @@ func TestNoteColumnAligned(t *testing.T) {
 	}
 }
 
+func TestPreviewKeepsColorOnLongLines(t *testing.T) {
+	path := t.TempDir() + "/long.ts"
+	src := "const a = 1\nexport const message = \"" + strings.Repeat("x", 200) + "\"\nconst b = 2\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := New("/tmp", "fallow", nil, nil)
+	const w = 60
+	out := m.preview(&row{path: path, line: 1}, w, 10)
+	lines := strings.Split(out, "\n")
+	if len(lines) < 2 {
+		t.Fatalf("preview too short:\n%s", out)
+	}
+	long := lines[1]
+	if !strings.Contains(long, "\x1b[") || !strings.Contains(long, "export") {
+		t.Errorf("long line lost its syntax color: %q", long)
+	}
+	if got := lipgloss.Width(long); got > w {
+		t.Errorf("long line width %d > pane %d", got, w)
+	}
+}
+
 func TestWideRuneNotesDoNotPanic(t *testing.T) {
 	m := New("/tmp", "fallow", nil, nil)
 	// CJK note wider in cells than in runes — regression for the
