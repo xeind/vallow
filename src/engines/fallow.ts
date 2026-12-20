@@ -8,12 +8,13 @@ import type { Engine, Finding, FlagFinding, RunOptions, RunResult } from "../cor
 import { parseAudit } from "./audit.ts"
 import { ENGINE, parseReport } from "./convert.ts"
 import { issueType, parseExplanation } from "./explain.ts"
+import { fixPreview } from "./fix.ts"
 import { parseFlags } from "./flags.ts"
 import { parseInspection } from "./inspect.ts"
 import { runFallow } from "./run.ts"
 import { suppressEdit } from "./suppress.ts"
 import { parseTrace, traceArgs } from "./trace.ts"
-import type { Explanation, Inspection, SuppressResult, Trace, TraceTarget, VersionCheck } from "./types.ts"
+import type { Explanation, FixPreview, Inspection, SuppressResult, Trace, TraceTarget, VersionCheck } from "./types.ts"
 import { checkVersion, supports } from "./version.ts"
 
 export { parseReport } from "./convert.ts"
@@ -33,6 +34,8 @@ export interface FallowEngine extends Engine {
   audit(root: string, opts: AuditOptions): Promise<RunResult>
   flags(root: string, opts: RunOptions): Promise<FlagFinding[]>
   trace(root: string, target: TraceTarget, opts?: Pick<RunOptions, "signal">): Promise<Trace>
+  /** What `fallow fix` would change, made in a temp copy; `findings` fill each plan's `findingId`. */
+  fixPreview(root: string, opts?: Pick<RunOptions, "signal"> & { findings?: readonly Finding[] }): Promise<FixPreview>
   /** `file` is relative to `root`. */
   inspect(root: string, file: string, opts?: Pick<RunOptions, "signal">): Promise<Inspection>
 }
@@ -112,6 +115,8 @@ export function fallowEngine(command = "fallow"): FallowEngine {
       const text = await runFallow(command, traceArgs(target), { root, ...(opts?.signal ? { signal: opts.signal } : {}) })
       return parsing(() => parseTrace(target.type, text))
     },
+
+    fixPreview: (root, opts) => fixPreview(command, root, opts),
 
     inspect: async (root, file, opts) => {
       const text = await runFallow(command, ["inspect", "--file", file], { root, ...(opts?.signal ? { signal: opts.signal } : {}) })
