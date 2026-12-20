@@ -102,6 +102,27 @@ pairwise ≥ 0.06 apart. 0.06 sits between nightingale's func and tag
 64 themes get five clone colours, rose-pine-dawn four (measured).
 Nightingale keeps Go v1's list and is exempt.
 
+Seen on screen (`scratch/look/preview_theme.ts`, captured from a Rex pane
+as HTML), 0.06 still let nord's Dead Code (`#81a1c1`) and Dupes
+(`#88c0d0`), 0.085 apart, read as one blue. Areas now aim for
+`AREA_DISTANCE` 0.1 and are chosen as a triple: the first in preference
+order with all three and `bad` 0.1 apart, else the triple with the widest
+closest pair. Picking one at a time let Dead Code take the blue and left
+Dupes only a second blue. Nord now draws yellow, blue and green. Six narrow
+palettes stay under 0.1, the lowest kanagawa-dragon at 0.080; the tested
+floor stays 0.06 (`scratch/look/measure_separation.ts`).
+
+`dim` had the same fault: 12 themes set `descriptionForeground` to the
+foreground, so `dim` equalled `text` (catppuccin, one-dark-pro, kanagawa),
+and material-theme-lighter's `dim` had more contrast than its text. `dim`
+now keeps the theme's colour only when it is weaker than `text` and
+`DIM_DISTANCE` 0.1 from it; otherwise it fades `text` toward the ground
+(at most 40 %) as far as 4.5:1 on background and surface allows. Four
+themes whose text sits at 5.1–5.3:1 have no room and keep `dim` = `text`:
+solarized-dark, solarized-light, everforest-light, material-theme-lighter.
+The test fails a theme whose `dim` outshines `text`, or equals it while a
+5 % fade would still pass 4.5.
+
 ## From a Shiki theme to roles
 
 Source: `@shikijs/themes@4.6.1`, already a dependency: 65 themes, 44 dark
@@ -209,6 +230,22 @@ When nothing but DA1 arrives, or 150 ms pass, `loadTheme("terminal")`
 returns undefined: the config falls back to nightingale and a toast says
 "terminal colours unknown". Keys typed during the probe are lost.
 
+Replies that arrive after the probe stops reach tui. Whole ones are safe:
+tui reads an OSC answer as a `reply` key (the watcher takes it or it is
+dropped) and drops the DA1 answer. A reply cut in two by the timeout was
+not safe: its tail (`cc/6666/6666`) would reach tui as typed keys, and
+`2` focuses Dupes. A timeout inside a reply now waits up to 150 ms more
+for that reply's end (tested with a fake terminal in themes.test.ts).
+
+review-agy-1 S7 (first frame focused Dupes) suspected this. Measured on
+1252aa6 in fresh detached Rex sessions: 9 starts of
+`scratch/look/first_frame_session.sh` and 6 split-pane starts all opened on
+Dead Code, group 0; 9 runs of `scratch/look/probe_leak.sh` answered in
+4–18 ms with nothing arriving in the second after. S7 did not reproduce,
+and its own note that `?` showed Dead Code, group 0, does not fit leaked
+keys, which would have moved the view for good. The cut-reply gap is closed
+anyway; S7 stays open for review to re-check.
+
 ### Following light and dark changes
 
 - tui drops every `CSI ?…` sequence (`csiKey`, keys.ts:336), so mode 2031
@@ -289,12 +326,18 @@ when `COLORTERM` is not `truecolor`.
 
 ## Status, 2026-12-20
 
-- Checks 1–4: pass (`node --test src/ui/theme/themes.test.ts`, 9 tests).
+- Checks 1–4: pass (`node --test src/ui/theme/themes.test.ts`, 10 tests).
   The whole suite on HEAD with these files laid over it: tsc clean,
   0 failures.
 - Check 5: passes today; waits on core adding it to verify.
-- Check 6: not done. It needs the ui and ux requests below. Until then
-  no derived theme has been seen on screen; only the numbers are tested.
+- Check 6: not done. It needs the ui and ux requests below (ux's `T`
+  is done; ui has wired none of its four lines at efb8252).
+- Seen on screen without ui: a scratch mock screen drawn from the real
+  roles, for terminal (Rex palette), nightingale, nord, github-light,
+  ayu-light, catppuccin-mocha, one-dark-pro, kanagawa-dragon and
+  solarized-light. It led to the area and `dim` fixes above. Open: `faint`
+  text on the selected row vanishes in every theme, nightingale included;
+  that is a draw choice if `draw/` ever puts `faint` text there.
 
 ## Requests this design makes
 

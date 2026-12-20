@@ -1,14 +1,15 @@
 // Every shipped theme meets the contrast rules in docs/v2/ux/look.md ("Roles"),
 // and the terminal probe parses what terminals answer.
 import assert from "node:assert/strict"
+import { EventEmitter } from "node:events"
 import { after, test } from "node:test"
 import { themeNames as shikiNames } from "@shikijs/themes"
 import { loadTheme, themeKind, themeNames } from "./catalog.ts"
-import { distance, type Hex, ratio } from "./contrast.ts"
-import { fromTerminal, MIN_DISTANCE, type TerminalColors } from "./derive.ts"
+import { distance, type Hex, mixHex, ratio } from "./contrast.ts"
+import { AREA_DISTANCE, fromTerminal, MIN_DISTANCE, type TerminalColors } from "./derive.ts"
 import { currentTheme, identity, nightingaleTheme, onColor, palette, type Palette, setTheme, type Theme, themeVersion } from "./roles.ts"
 import { isCommentRule } from "./syntax.ts"
-import { createPaletteWatcher, parseReply, PALETTE_QUERY } from "./terminal.ts"
+import { createPaletteWatcher, parseReply, PALETTE_QUERY, type ProbeIO, probeAtStart } from "./terminal.ts"
 
 after(() => setTheme(nightingaleTheme))
 
@@ -59,6 +60,10 @@ function violations(t: Theme): string[] {
         }
     }
     apart("areas and bad", [p.areaDead, p.areaDupes, p.areaHealth, p.bad])
+    // dim is secondary text: never stronger than text, and the same only when no fade of text keeps 4.5
+    if (ratio(p.dim, bg) > ratio(p.text, bg) + 0.01) out.push(`dim ${ratio(p.dim, bg).toFixed(2)} stronger than text ${ratio(p.text, bg).toFixed(2)}`)
+    const faded = mixHex(p.text, bg, 0.05)
+    if (p.dim === p.text && ratio(faded, bg) >= 4.5 && ratio(faded, p.surface) >= 4.5) out.push("dim equals text although text has room to fade")
     apart("identity", t.identity as Hex[])
     if (t.identity.length < 2) out.push(`identity has ${t.identity.length} colour`)
   }
@@ -87,6 +92,13 @@ test("every Shiki theme meets the contrast rules and paints its ground", async (
     for (const v of violations(t)) failed.push(`${name}: ${v}`)
   }
   assert.deepEqual(failed, [])
+})
+
+test("nord's three panels get three hues, not two blues", async () => {
+  const p = (await loadTheme("nord"))?.palette as Record<keyof Palette, Hex>
+  const set = [p.areaDead, p.areaDupes, p.areaHealth, p.bad]
+  for (let i = 0; i < set.length; i++)
+    for (let j = i + 1; j < set.length; j++) assert.ok(distance(set[i] as Hex, set[j] as Hex) >= AREA_DISTANCE, `${set[i]} ${set[j]}`)
 })
 
 test("the check reports a palette that breaks the rules", () => {
@@ -145,6 +157,46 @@ test("parseReply reads BEL and ST endings and 4- and 2-digit channels", () => {
   assert.equal(parseReply("[4;600;800t"), undefined)
   assert.equal(parseReply("52;c;aGVsbG8="), undefined)
   assert.equal(parseReply("11;?"), undefined)
+})
+
+/** A TTY pair for probeAtStart: `send` delivers terminal bytes; `listening` says whether the probe still reads. */
+function fakeTerminal() {
+  const events = new EventEmitter()
+  const stdin: ProbeIO["stdin"] = {
+    isTTY: true,
+    isRaw: false,
+    setRawMode: () => {},
+    on: (e, f) => events.on(e, f),
+    off: (e, f) => events.off(e, f),
+    resume: () => {},
+    pause: () => {},
+  }
+  const io: ProbeIO = { stdin, stdout: { isTTY: true, write: () => true } }
+  return {
+    io,
+    send: (s: string) => events.emit("data", Buffer.from(s, "latin1")),
+    listening: () => events.listenerCount("data") > 0,
+  }
+}
+
+test("a probe that times out mid-reply reads that reply to its end, so tui never gets its tail as keys", async () => {
+  const t = fakeTerminal()
+  const done = probeAtStart(t.io, 10)
+  t.send("\x1b]4;0;rgb:1d1d/1f1f/2121\x1b\\\x1b]4;1;rgb:cc")
+  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(t.listening(), "still reading the unfinished reply after the timeout")
+  t.send("cc/6666/6666\x1b\\")
+  const colors = await done
+  assert.equal(t.listening(), false)
+  assert.equal(colors?.ansi[1], "#cc6666")
+})
+
+test("a probe that times out between replies stops at once", async () => {
+  const t = fakeTerminal()
+  const done = probeAtStart(t.io, 10)
+  t.send("\x1b]4;0;rgb:1d1d/1f1f/2121\x1b\\")
+  assert.equal((await done)?.ansi[0], "#1d1f21")
+  assert.equal(t.listening(), false)
 })
 
 test("the watcher applies a changed palette while the terminal theme is on", async () => {

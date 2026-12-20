@@ -49,15 +49,29 @@ export function terminalColors(): TerminalColors | undefined {
   return last
 }
 
-interface ProbeIO {
-  stdin: NodeJS.ReadStream
-  stdout: NodeJS.WriteStream
+/** The parts of process.stdin and process.stdout the probe uses. */
+export interface ProbeIO {
+  stdin: {
+    isTTY?: boolean
+    isRaw: boolean
+    setRawMode(on: boolean): unknown
+    on(event: "data", f: (d: Buffer) => void): unknown
+    off(event: "data", f: (d: Buffer) => void): unknown
+    resume(): unknown
+    pause(): unknown
+  }
+  stdout: { isTTY?: boolean; write(s: string): unknown }
 }
 
 /**
  * Asks before tui owns the terminal. Ends on the DA1 answer, which every
  * terminal sends, or after `timeoutMs`. Keys typed meanwhile are lost.
  * Measured in Rex: 3–9 ms, ANSI only (no OSC 10/11 answer).
+ *
+ * A timeout that falls inside a reply waits up to `timeoutMs` more for its
+ * end: stopping there would leave the tail (`cc/6666/6666`) for tui to read
+ * as keys, and `2` focuses Dupes. Whole replies after the stop are safe:
+ * tui reads them as `reply` keys and drops the DA1 answer.
  */
 export function probeAtStart(io: ProbeIO = { stdin: process.stdin, stdout: process.stdout }, timeoutMs = 150): Promise<TerminalColors | undefined> {
   const { stdin, stdout } = io
@@ -66,8 +80,10 @@ export function probeAtStart(io: ProbeIO = { stdin: process.stdin, stdout: proce
     const colors: TerminalColors = { ansi: [] }
     const wasRaw = stdin.isRaw
     let buf = ""
+    let late = false
     const finish = () => {
       clearTimeout(timer)
+      clearTimeout(grace)
       stdin.off("data", onData)
       stdin.setRawMode(wasRaw)
       stdin.pause()
@@ -78,14 +94,22 @@ export function probeAtStart(io: ProbeIO = { stdin: process.stdin, stdout: proce
       buf += d.toString("latin1")
       for (;;) {
         const m = /\x1b\](\d+;[^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\[\?[\d;]*c/.exec(buf)
-        if (!m) return
+        if (!m) {
+          if (late && !buf.includes("\x1b")) finish()
+          return
+        }
         buf = buf.slice(m.index + m[0].length)
         if (m[1] === undefined) return finish()
         const r = parseReply(m[1])
         if (r) record(colors, r)
       }
     }
-    const timer = setTimeout(finish, timeoutMs)
+    let grace: ReturnType<typeof setTimeout> | undefined
+    const timer = setTimeout(() => {
+      if (!buf.includes("\x1b")) return finish()
+      late = true
+      grace = setTimeout(finish, timeoutMs)
+    }, timeoutMs)
     stdin.setRawMode(true)
     stdin.on("data", onData)
     stdin.resume()
