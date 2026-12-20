@@ -62,7 +62,13 @@ export interface Ctx {
    */
   delegate?: (findingIds: string[]) => Promise<Launch>
   /** look's themes, in picker order (terminal, dark, light). T is off without them. */
-  themes?: { names(): readonly string[]; current(): string; set(name: string): void }
+  themes?: {
+    names(): readonly string[]
+    current(): string
+    set(name: string): void
+    /** config.json's `theme`, which wins over a T pick on the next start. */
+    pinned?: string
+  }
   /** state.json (statePath()); quit saves the project's view there. Absent: nothing is saved. */
   statePath?: string
   /** Runs a command and returns its stdout (rex block close, rex split --json); agent-api's runCommand when absent. */
@@ -498,14 +504,17 @@ function stepTheme(ctx: Ctx, delta: number): void {
 }
 
 function keepTheme(ctx: Ctx): void {
-  const name = ctx.themes?.current()
+  // The highlighted name: set() may still be loading it, so current() can lag.
+  const name = ctx.themes?.names()[ctx.view.themePicker.index]
   update(ctx, (v) => ({ ...v, overlay: undefined }))
   if (!name || !ctx.statePath) return
   try {
     updateState(ctx.statePath, (s) => ({ ...s, theme: name }))
   } catch (e) {
-    toast(ctx, `could not save the theme: ${e instanceof Error ? e.message : String(e)}`, "error")
+    return toast(ctx, `could not save the theme: ${e instanceof Error ? e.message : String(e)}`, "error")
   }
+  const pinned = ctx.themes?.pinned
+  if (pinned && pinned !== name) toast(ctx, `${name} for now; config.json sets theme "${pinned}" for the next start`)
 }
 
 function cancelThemes(ctx: Ctx): void {
@@ -674,7 +683,8 @@ export const commands: readonly Command[] = [
   { id: "help.top", agent: "safe", keys: ["g"], label: "top", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, -Infinity) },
   { id: "help.bottom", agent: "safe", keys: ["G"], label: "bottom", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, Infinity) },
   { id: "help.close", agent: "safe", keys: ["?", "escape"], label: "close", group: "App", modes: ["help"], footer: 1, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
-  { id: "app.quit", agent: { refused: "closes the user's session" }, keys: ["q", "ctrl+c"], label: "quit", group: "App", modes: ["normal", "help"], footer: 7, enabled: always, run: quit },
+  { id: "app.quit", agent: { refused: "closes the user's session" }, keys: ["q"], label: "quit", group: "App", modes: ["normal", "help"], footer: 7, enabled: always, run: quit },
+  { id: "app.interrupt", agent: { refused: "closes the user's session" }, keys: ["ctrl+c"], label: "quit", group: "App", modes: ["normal", "help", "menu", "themes", "filter", "palette"], enabled: always, run: quit },
 ]
 
 function tableOf(ctx: Ctx): readonly Command[] {
@@ -711,11 +721,26 @@ function sequenceStart(key: Key, ctx: Ctx): string | undefined {
   return undefined
 }
 
+/** How long a sequence's first key (the ] of ] n) waits for its second. */
+export const KEY_SEQUENCE_MS = 1000
+
+// Runs at once, so a mode the command opens takes the next key of the same burst.
 function runCommand(cmd: Command, ctx: Ctx): { handled: boolean; done: Promise<void> } {
-  const done = Promise.resolve()
-    .then(() => cmd.run(ctx))
-    .catch((e: unknown) => toast(ctx, `${cmd.id}: ${e instanceof Error ? e.message : String(e)}`, "error"))
-  return { handled: true, done }
+  const fail = (e: unknown) => toast(ctx, `${cmd.id}: ${e instanceof Error ? e.message : String(e)}`, "error")
+  try {
+    return { handled: true, done: Promise.resolve(cmd.run(ctx)).catch(fail) }
+  } catch (e) {
+    fail(e)
+    return { handled: true, done: Promise.resolve() }
+  }
+}
+
+function startSequence(ctx: Ctx, prefix: string): void {
+  update(ctx, (v) => ({ ...v, keyPrefix: prefix }))
+  const timer = setTimeout(() => {
+    if (ctx.view.keyPrefix === prefix) update(ctx, (v) => ({ ...v, keyPrefix: undefined }))
+  }, KEY_SEQUENCE_MS)
+  timer.unref?.()
 }
 
 /**
@@ -730,21 +755,22 @@ export function dispatchKey(key: Key, ctx: Ctx): { handled: boolean; done: Promi
     update(ctx, (v) => ({ ...v, keyPrefix: undefined }))
     if (second) return runCommand(second, ctx)
   }
-  const cmd = commandFor(key, ctx)
   const mode = modeOf(ctx.view)
+  // In a text field a printable key is text, even one that is a command elsewhere (q).
+  if (mode === "filter" && isText(key)) {
+    setFilter(ctx, ctx.view.filter.text + key.text, true)
+    return { handled: true, done: Promise.resolve() }
+  }
+  if (mode === "palette" && isText(key)) {
+    setPaletteQuery(ctx, ctx.view.palette.query + key.text)
+    return { handled: true, done: Promise.resolve() }
+  }
+  const cmd = commandFor(key, ctx)
   // A key like ] runs its own command at once and also starts "] n".
   const prefix = sequenceStart(key, ctx)
-  if (prefix !== undefined) update(ctx, (v) => ({ ...v, keyPrefix: prefix }))
+  if (prefix !== undefined) startSequence(ctx, prefix)
   if (!cmd) {
-    if (prefix !== undefined) return { handled: true, done: Promise.resolve() }
-    if (mode === "filter" && isText(key)) {
-      setFilter(ctx, ctx.view.filter.text + key.text, true)
-      return { handled: true, done: Promise.resolve() }
-    }
-    if (mode === "palette") {
-      if (isText(key)) setPaletteQuery(ctx, ctx.view.palette.query + key.text)
-      return { handled: true, done: Promise.resolve() }
-    }
+    if (prefix !== undefined || mode === "palette") return { handled: true, done: Promise.resolve() }
     // Menu and help are modal: a key they do not bind closes the menu and does nothing else.
     if (mode === "menu") closeMenu(ctx)
     return { handled: mode !== "normal", done: Promise.resolve() }
@@ -770,9 +796,16 @@ function entry(cmd: Command, ctx: Ctx): HelpEntry {
 /** What the ? overlay lists: the panel commands that would run now, in table order. */
 export function helpEntries(ctx: Ctx): HelpEntry[] {
   const behind: Ctx = { ...ctx, view: { ...ctx.view, overlay: undefined, filter: { ...ctx.view.filter, editing: false } } }
-  return tableOf(ctx)
-    .filter((c) => c.modes.includes("normal") && c.keys.length > 0 && c.enabled(behind))
-    .map((c) => entry(c, behind))
+  const rows: HelpEntry[] = []
+  for (const c of tableOf(ctx)) {
+    if (!c.modes.includes("normal") || c.keys.length === 0 || !c.enabled(behind)) continue
+    const e = entry(c, behind)
+    // One row per action: q and ctrl+c both quit, though ctrl+c also works in every overlay.
+    const same = rows.find((r) => r.group === e.group && r.label === e.label)
+    if (same) same.keys = [...same.keys, ...e.keys]
+    else rows.push(e)
+  }
+  return rows
 }
 
 /** 0 for no match; higher is better. Letters in order, more for runs and word starts. */
@@ -801,7 +834,7 @@ export function paletteEntries(ctx: Ctx): PaletteEntry[] {
   const behind: Ctx = { ...ctx, view: { ...ctx.view, overlay: undefined, filter: { ...ctx.view.filter, editing: false } } }
   const query = ctx.view.palette.query
   return tableOf(ctx)
-    .filter((c) => c.modes.includes("normal") && c.id !== "palette.open" && c.enabled(behind))
+    .filter((c) => c.modes.includes("normal") && c.id !== "palette.open" && c.id !== "app.interrupt" && c.enabled(behind))
     .map((c) => {
       const e = entry(c, behind)
       return { ...e, score: Math.max(fuzzyScore(query, e.label), fuzzyScore(query, e.id) - 1) }
