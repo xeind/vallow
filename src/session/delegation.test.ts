@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test"
 import { createStore, type Store } from "../core/store.ts"
 import type { DeadCodeFinding, Delegation, Engine, RunResult } from "../core/types.ts"
 import { request } from "./client.ts"
+import { vallowCommand } from "./delegate.ts"
 import { startSessionServer, type SessionServer } from "./server.ts"
 
 const LIMIT = { timeout: 30_000 }
@@ -30,28 +31,35 @@ function fixtureEngine(root: string): Engine {
   }
 }
 
-// The fake agent: reads the session and delegation ids out of its prompt,
-// deletes unusedA from the fixture, leaves a note, and re-runs through the
-// real `vallow session` entry point, as the prompt tells pi to.
+// The fake agent: reads the CLI command, the session and the delegation
+// out of its prompt, deletes unusedA from the fixture, leaves a note, and
+// re-runs through that command in a shell, as the prompt tells pi to.
 const FAKE_AGENT = `
 const { execFileSync } = require("node:child_process")
 const { readFileSync, writeFileSync } = require("node:fs")
-const [main, root, prompt] = process.argv.slice(1)
+const [root, prompt] = process.argv.slice(1)
+const command = /Run Vallow's CLI as \`([^\`]+)\`/.exec(prompt)[1]
 const session = /session (\\w+);/.exec(prompt)[1]
 const delegation = /--delegation (d-\\d+)/.exec(prompt)[1]
 const file = root + "/src/a.ts"
 writeFileSync(file, readFileSync(file, "utf8").replace("export function unusedA() {}\\n", ""))
-const vallow = (...a) => execFileSync(process.execPath, [main, "session", ...a], { encoding: "utf8" })
+const vallow = (...a) => execFileSync("/bin/sh", ["-c", command + ' session "$@"', "sh", ...a], { encoding: "utf8" })
 vallow("note", "add", session, "--finding", "aaaa0001", "--body", "removed unusedA")
 process.stdout.write(vallow("rerun", session, "--delegation", delegation))
 `
+
+interface AgentExit {
+  code: number | null
+  stdout: string
+  stderr: string
+}
 
 interface Rig {
   root: string
   store: Store
   server: SessionServer
   splits: string[][]
-  agentOutput: Promise<string>
+  agentExit: Promise<AgentExit>
 }
 
 async function rig(t: TestContext): Promise<Rig> {
@@ -66,43 +74,44 @@ async function rig(t: TestContext): Promise<Rig> {
   store.dispatch({ type: "run-finished", at: 1, result: await engine.run(root, { args: [] }) })
 
   const splits: string[][] = []
-  let resolveOutput: (s: string) => void = () => {}
-  const agentOutput = new Promise<string>((r) => (resolveOutput = r))
+  let resolveExit: (e: AgentExit) => void = () => {}
+  const agentExit = new Promise<AgentExit>((r) => (resolveExit = r))
   // Stands in for `rex split`: starts the fake agent with the prompt pi would get, and returns at once like rex.
   const runner = async (argv: string[]): Promise<string> => {
     splits.push(argv)
     const prompt = argv[argv.length - 1] ?? ""
-    const child = spawn(process.execPath, ["-e", FAKE_AGENT, main, root, prompt], {
+    const child = spawn(process.execPath, ["-e", FAKE_AGENT, root, prompt], {
       env: { ...process.env, VALLOW_SESSION_DIR: dir },
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
     })
     t.after(() => child.kill("SIGKILL"))
-    let out = ""
-    child.stdout.setEncoding("utf8").on("data", (c: string) => (out += c))
-    child.on("exit", () => resolveOutput(out))
+    let stdout = ""
+    let stderr = ""
+    child.stdout.setEncoding("utf8").on("data", (c: string) => (stdout += c))
+    child.stderr.setEncoding("utf8").on("data", (c: string) => (stderr += c))
+    child.on("close", (code) => resolveExit({ code, stdout, stderr }))
     return JSON.stringify({ block_ids: ["block:fake-pi"] })
   }
-  const server = await startSessionServer({ store, engine, dir, env: { REX_BLOCK: "block:vallow" }, runner })
+  const command = vallowCommand(process.execPath, [process.execPath, main])
+  const server = await startSessionServer({ store, engine, dir, env: { REX_BLOCK: "block:vallow" }, runner, command })
   t.after(() => server.close())
-  return { root, store, server, splits, agentOutput }
+  return { root, store, server, splits, agentExit }
 }
 
-function settled(store: Store, id: string): Promise<Delegation> {
-  return new Promise((resolve) => {
-    const check = () => {
-      const d = store.get().delegations.find((x) => x.id === id)
-      if (d?.outcome) {
-        stop()
-        resolve(d)
-      }
-    }
-    const stop = store.subscribe(check)
-    check()
-  })
+/**
+ * The delegation once settled. The agent's rerun settles it before the
+ * agent exits, so an agent that exits first has failed: say why at once.
+ */
+async function settled(rig: Rig, id: string): Promise<Delegation> {
+  const exit = await rig.agentExit
+  const d = rig.store.get().delegations.find((x) => x.id === id)
+  if (!d?.outcome) assert.fail(`agent exited ${exit.code} without settling ${id}:\n${exit.stderr}${exit.stdout}`)
+  return d
 }
 
 test("a fake agent drives one finding from delegated to fixed", LIMIT, async (t) => {
-  const { root, store, server, splits, agentOutput } = await rig(t)
+  const r = await rig(t)
+  const { root, store, server, splits } = r
   const launch = await server.delegate(["aaaa0001"])
   assert.deepEqual(launch, { pane: "block:fake-pi" })
   assert.equal(splits.length, 1)
@@ -113,10 +122,10 @@ test("a fake agent drives one finding from delegated to fixed", LIMIT, async (t)
     [["d-1", ["aaaa0001"], "pi", "block:fake-pi", undefined]],
   )
 
-  const d = await settled(store, "d-1")
+  const d = await settled(r, "d-1")
   assert.deepEqual(d.outcome?.fixed, ["aaaa0001"])
   assert.deepEqual(d.outcome?.remaining, [])
-  assert.match(await agentOutput, /^d-1: fixed aaaa0001; remaining none$/m)
+  assert.match((await r.agentExit).stdout, /^d-1: fixed aaaa0001; remaining none$/m)
   assert.ok(!readFileSync(join(root, "src/a.ts"), "utf8").includes("unusedA"))
   assert.deepEqual(
     store.get().notes.map((n) => [n.author, n.findingId, n.body]),
@@ -126,12 +135,18 @@ test("a fake agent drives one finding from delegated to fixed", LIMIT, async (t)
     store.get().result?.findings.map((f) => f.id),
     ["bbbb0002"],
   )
+  const seen = await request(server.path, { op: "findings" })
+  assert.ok(seen.ok)
+  assert.deepEqual(
+    (seen.data as { delegations: Delegation[] }).delegations.map((x) => [x.id, x.pane, x.outcome?.fixed]),
+    [["d-1", "block:fake-pi", ["aaaa0001"]]],
+  )
 })
 
 test("a finding the agent did not fix settles as remaining", LIMIT, async (t) => {
-  const { store, server } = await rig(t)
-  await server.delegate(["aaaa0001", "bbbb0002"])
-  const d = await settled(store, "d-1")
+  const r = await rig(t)
+  await r.server.delegate(["aaaa0001", "bbbb0002"])
+  const d = await settled(r, "d-1")
   assert.deepEqual(d.outcome?.fixed, ["aaaa0001"])
   assert.deepEqual(d.outcome?.remaining, ["bbbb0002"])
 })

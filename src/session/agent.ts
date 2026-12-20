@@ -33,7 +33,53 @@ export const AGENT_SAFE_COMMANDS: readonly string[] = [
   "filter.erase",
   "help.open",
   "help.close",
+  "clone.compare",
+  "compare.next",
+  "compare.previous",
+  "focus.back",
+  "note.next",
+  "note.previous",
+  "notes.toggle",
+  "audit.introduced-only",
+  "theme.pick",
+  "themes.down",
+  "themes.up",
+  "themes.cancel",
+  "palette.open",
+  "palette.down",
+  "palette.up",
+  "palette.erase",
+  "palette.close",
+  "help.down",
+  "help.up",
+  "help.page-down",
+  "help.page-up",
+  "help.top",
+  "help.bottom",
 ]
+
+/**
+ * Commands an agent may never reach through the screen, with the reason.
+ * A command in neither list is refused too: its keys stay off for agents
+ * until someone lists it as safe.
+ */
+export const AGENT_REFUSED_COMMANDS: Readonly<Record<string, string>> = {
+  "finding.open": "hands the terminal to $EDITOR",
+  "menu.open-editor": "hands the terminal to $EDITOR",
+  "finding.suppress": "writes a source file",
+  "menu.suppress": "writes a source file",
+  "suppress.undo": "writes a source file",
+  "finding.copy": "overwrites the user's clipboard",
+  "menu.copy": "overwrites the user's clipboard",
+  "finding.delegate": "starts pi, which spends money; use vallow session delegate",
+  "list.delegate": "starts pi, which spends money; use vallow session delegate",
+  "finding.diff": "opens a pane or hands the terminal to $PAGER",
+  "themes.keep": "writes the user's config",
+  "palette.run": "runs any command, refused ones included",
+  "run.rerun": "use vallow session rerun, which waits and reports",
+  "watch.toggle": "starts file watchers; use vallow session rerun",
+  "app.quit": "closes the user's session",
+}
 
 /**
  * Decides each agent step against the command table in effect (after user

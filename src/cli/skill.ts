@@ -52,8 +52,10 @@ vallow session delegate [<session-id> | --repo <path>] --finding <id> [--finding
 vallow session rerun [<session-id> | --repo <path>] [--delegation <id>] [--json]
 \`\`\`
 
-- \`findings --json\` returns \`{ run, focus, fixed, findings, notes }\`. Each
-  finding has an \`id\`, a \`type\` (\`dead-code\`, \`clone\`, \`complexity\`,
+- \`findings --json\` returns \`{ run, focus, fixed, audit, findings, notes,
+  marks, delegations }\`. A delegation is \`{ id, findingIds, agent, pane,
+  startedAt, outcome? }\`; \`outcome\` holds \`fixed\` and \`remaining\` once
+  settled. Each finding has an \`id\`, a \`type\` (\`dead-code\`, \`clone\`, \`complexity\`,
   \`hotspot\`, \`target\`), a \`panel\` (\`dead-code\`, \`dupes\`, \`health\`),
   a \`rule\` and \`at: { path, line }\`, plus fields of its type.
 - A finding id stays the same across re-runs while the finding exists, so

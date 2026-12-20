@@ -9,7 +9,7 @@ import { cloneDiff, type DiffRow } from "../analysis/clone_diff.ts"
 import { fixedIds } from "../core/session.ts"
 import { rerun, type Store } from "../core/store.ts"
 import { panelOf, type AuditSummary, type Delegation, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
-import { delegationPrompt, launchAgent, runCommand, type Launch, type Runner } from "./delegate.ts"
+import { delegationPrompt, launchAgent, runCommand, vallowCommand, type Launch, type Runner } from "./delegate.ts"
 import { ensurePrivateDir, sessionDir } from "./dir.ts"
 import { parseRequest, type SessionReply, type SessionRequest } from "./protocol.ts"
 
@@ -31,6 +31,8 @@ export interface ServerOptions {
   env?: NodeJS.ProcessEnv
   /** Runs `rex split`; tests replace it. */
   runner?: Runner
+  /** How a delegated agent runs this Vallow's CLI; vallowCommand() by default. */
+  command?: string
 }
 
 export interface SessionInfo {
@@ -141,7 +143,7 @@ function createHandler(id: string, opts: ServerOptions): Handler {
     }
     if (findings.length === 0) throw new Error("nothing to delegate")
     const delegationId = nextId("d", s.delegations)
-    const prompt = delegationPrompt({ root: s.root, sessionId: id, delegationId, findings })
+    const prompt = delegationPrompt({ command: opts.command ?? vallowCommand(), root: s.root, sessionId: id, delegationId, findings })
     const launch = await launchAgent(s.root, prompt, opts.env ?? process.env, opts.runner ?? runCommand)
     const delegation: Delegation = { id: delegationId, findingIds: findings.map((f) => f.id), agent: "pi", pane: launch.pane, startedAt: Date.now() }
     store.dispatch({ type: "delegated", delegation })
@@ -178,7 +180,16 @@ function createHandler(id: string, opts: ServerOptions): Handler {
         const findings = shown.map((f) =>
           audit ? { ...f, panel: panelOf(f), introduced: audit.introduced.includes(f.id) } : { ...f, panel: panelOf(f) },
         )
-        const data = { run: s.run, focus: s.focus ?? null, fixed: fixedIds(s), audit: audit ?? null, findings, notes: s.notes, marks: s.marks }
+        const data = {
+          run: s.run,
+          focus: s.focus ?? null,
+          fixed: fixedIds(s),
+          audit: audit ?? null,
+          findings,
+          notes: s.notes,
+          marks: s.marks,
+          delegations: s.delegations,
+        }
         return { ok: true, data, text: formatFindings(s, shown) }
       }
       case "navigate": {

@@ -10,7 +10,7 @@ import type { Engine, RunResult } from "../core/types.ts"
 import { parseReport } from "../engines/fallow.ts"
 import { vallowApp } from "../ui/app.ts"
 import { bindCommands, commands, type Command } from "../ui/commands.ts"
-import { AGENT_SAFE_COMMANDS, agentPolicy } from "./agent.ts"
+import { AGENT_REFUSED_COMMANDS, AGENT_SAFE_COMMANDS, agentPolicy } from "./agent.ts"
 
 const here = new URL(".", import.meta.url).pathname
 const report = (): RunResult => parseReport(readFileSync(`${here}../engines/testdata/combined-v3.json`, "utf8"))
@@ -109,15 +109,27 @@ test("typing, component steps and unbound keys are refused", async () => {
 })
 
 test("the policy follows user keybindings", () => {
-  const { commands: bound } = bindCommands(commands, { "finding.suppress": ["x"], "cursor.down": ["n"] })
-  const allow = agentPolicy(bound)
-  const press = (k: string) => allow({ ref: "", component: "", label: "", action: "press", args: [k] })
-  assert.equal(press("x"), false)
-  assert.equal(press("n"), true)
-  assert.equal(press("j"), false)
+  const press = (table: readonly Command[], k: string) =>
+    agentPolicy(table)({ ref: "", component: "", label: "", action: "press", args: [k] })
+  assert.equal(press(commands, "c"), true, "c compares clones by default")
+  // the user moves suppress onto c, which clone.compare held: c now writes files
+  const { commands: bound } = bindCommands(commands, { "finding.suppress": ["c"], "cursor.down": ["x"] })
+  assert.equal(press(bound, "c"), false)
+  assert.equal(press(bound, "x"), true)
 })
 
-test("every safe id names a command in the table", () => {
+test("every listed id is in the command table, and none is both safe and refused", () => {
   const ids = commands.map((c) => c.id)
-  for (const id of AGENT_SAFE_COMMANDS) assert.ok(ids.includes(id), id)
+  const refused = Object.keys(AGENT_REFUSED_COMMANDS)
+  assert.deepEqual(AGENT_SAFE_COMMANDS.filter((id) => refused.includes(id)), [], "in both lists")
+  for (const id of [...AGENT_SAFE_COMMANDS, ...refused]) assert.ok(ids.includes(id), `${id} is not in the command table`)
+})
+
+test("keys that start pi, open a diff or save a theme are refused", () => {
+  const allow = agentPolicy(commands)
+  const press = (k: string) => allow({ ref: "", component: "", label: "", action: "press", args: [k] })
+  for (const k of ["p", "P", "d"]) assert.equal(press(k), false, k)
+  // enter keeps a theme (writes config) and runs a palette entry
+  assert.equal(press("enter"), false)
+  for (const k of ["c", "n", "i", "T", ":", "b"]) assert.equal(press(k), true, k)
 })
