@@ -1,7 +1,7 @@
 // One area panel: the group chips, then the rows of the selected group.
 import { type Frame, type Rect, text, truncate, widthOf } from "tui"
 import { isDegraded, type Mark, type Panel, type Session } from "../../core/types.ts"
-import { groupsOf, PANELS, rowsOf, selectedIndex, type ViewState } from "../state.ts"
+import { type Group, groupsOf, PANELS, rowsOf, selectedIndex, type ViewState } from "../state.ts"
 import { areaColor, identity, ink, markColor, mix, onColor, palette, severityColor, type Role } from "../theme/roles.ts"
 import { chipTitle, cloneNames, count as num, groupSummary, type Shown, show } from "./model.ts"
 import type { Motion } from "../motion/motion.ts"
@@ -17,8 +17,21 @@ export function firstVisible(offset: number, cursor: number, rows: number, lengt
   return Math.max(0, Math.min(keep, length - rows))
 }
 
-function chips(frame: Frame, r: Rect, session: Session, panel: Panel, active: number, focused: boolean): void {
+/**
+ * The panel's groups holding only what its lists show: in a branch review
+ * with introducedOnly, what the branch added. Each group stays, possibly
+ * empty, so its chip keeps its place and its index.
+ */
+export function shownGroups(session: Session, view: ViewState, panel: Panel): Group[] {
   const groups = groupsOf(session, panel)
+  const audit = session.result?.audit
+  if (!view.introducedOnly || !audit) return groups
+  const added = new Set(audit.introduced)
+  return groups.map((g) => ({ ...g, findings: g.findings.filter((f) => added.has(f.id)) }))
+}
+
+function chips(frame: Frame, r: Rect, session: Session, view: ViewState, panel: Panel, active: number, focused: boolean): void {
+  const groups = shownGroups(session, view, panel)
   if (groups.length === 0) return
   const on = focused ? ("selection" as const) : ("surface" as const)
   const parts = groups.map((g, i): Segment[] => {
@@ -206,8 +219,8 @@ export interface Tab {
 }
 
 /** The three panels as tabs in one title, long names, short ones, or numbers: whichever fits. */
-export function panelTabs(session: Session, columns: number): Tab[] {
-  const count = (p: Panel) => num(groupsOf(session, p).reduce((n, g) => n + g.findings.length, 0))
+export function panelTabs(session: Session, view: ViewState, columns: number): Tab[] {
+  const count = (p: Panel) => num(shownGroups(session, view, p).reduce((n, g) => n + g.findings.length, 0))
   const build = (name: (p: Panel) => string, sep: number): Tab[] =>
     PANELS.map((p, i) => ({ panel: p, name: `${i + 1}${name(p)}`, count: ` ${count(p)}`, gap: i > 0 ? sep : 0 }))
   const width = (t: Tab[]) => t.reduce((n, x) => n + x.gap + widthOf(x.name) + widthOf(x.count), 0)
@@ -245,10 +258,10 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
   const rows = rowsOf(session, view, panel)
   const cursor = selectedIndex(session, view, panel)
   const area = areaColor(panel) as `#${string}`
-  const total = groups.reduce((n, g) => n + g.findings.length, 0)
+  const total = shownGroups(session, view, panel).reduce((n, g) => n + g.findings.length, 0)
 
   const title: Segment[] = c.tabs
-    ? tabSegments(frame, panelTabs(session, r.columns - 6), panel)
+    ? tabSegments(frame, panelTabs(session, view, r.columns - 6), panel)
     : [
         { text: `${PANELS.indexOf(panel) + 1} ${PANEL_NAMES[panel]}`, style: ink(frame, { fg: area, bold: focused }) },
         { text: `  ${num(total)}`, style: ink(frame, { fg: "dim" }) },
@@ -269,7 +282,7 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
   const inner = drawPanel(frame, r, { border, title, footer })
   if (inner.rows <= 0) return
 
-  chips(frame, { ...inner, rows: 1 }, session, panel, gi, focused)
+  chips(frame, { ...inner, rows: 1 }, session, view, panel, gi, focused)
   const list = { x: inner.x, y: inner.y + 1, columns: inner.columns, rows: inner.rows - 1 }
   if (list.rows <= 0) return
 

@@ -473,3 +473,48 @@ test("an empty list on a degraded run does not claim success", async () => {
   assert.ok(t.find("no findings · analysis incomplete"))
   assert.ok(!t.find("✓ no findings"))
 })
+
+test("the wheel over the preview stops at the file's first and last line, as the keys do", async () => {
+  const { t, press, v } = setup(120, 40)
+  const code = t.find("▌  58 ")
+  assert.ok(code)
+  for (let i = 0; i < 40; i++) t.input(sgr(64, code.x + 10, code.y))
+  await press()
+  const top = v.ctx.view.previewScroll
+  assert.equal(top, 1 - 58, "up to line 1, no further")
+  t.input(sgr(65, code.x + 10, code.y))
+  await press()
+  assert.equal(v.ctx.view.previewScroll, top + 3, "one notch down moves at once, with no debt to pay back")
+})
+
+test("in a branch review, chips, panel counts and tabs count what the list shows; i counts everything", async () => {
+  const base = report()
+  const added = base.findings.find((f) => f.type === "complexity")?.id ?? ""
+  const { t, press } = setup(120, 30, { ...base, audit: { base: "main", verdict: "warn", changedFiles: 3, introduced: [added] } })
+  await press()
+  const s = t.screen().join("\n")
+  assert.match(s, /1 Dead Code {2}0/, "Dead Code counts none introduced")
+  assert.match(s, /3 Health {2}1/, "Health counts the one introduced")
+  await press("i")
+  assert.doesNotMatch(t.screen().join("\n"), /1 Dead Code {2}0/, "i counts the inherited ones too")
+})
+
+test("T keeps the theme the user picked even before it has loaded, and says when config.json sets one", async () => {
+  const { press, v } = setup(120, 40, report(), ROOT, { themes: themeControl(() => {}) })
+  try {
+    await press("T")
+    await press("j")
+    const picked = v.ctx.themes?.names()[v.ctx.view.themePicker.index]
+    assert.equal(v.ctx.themes?.current(), picked, "current() is the pick at once, not the theme still on screen")
+  } finally {
+    setTheme(nightingaleTheme)
+  }
+})
+
+test("the theme picker's title names the theme config.json sets", async () => {
+  const { t, press } = setup(120, 40, report(), ROOT, { themes: themeControl(() => {}), themePinned: "nightingale" })
+  await press("T")
+  assert.ok(t.find("Theme · config.json sets nightingale"))
+  await press("escape")
+  setTheme(nightingaleTheme)
+})

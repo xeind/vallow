@@ -21,6 +21,7 @@ import {
   toast,
 } from "./commands.ts"
 import { planHelp } from "./draw/chrome.ts"
+import { loadSource } from "./draw/code.ts"
 import type { DetailContext } from "./draw/detail.ts"
 import { firstScreen, hasPackageJson } from "./flows/first_minute.ts"
 import { startView } from "./flows/remember.ts"
@@ -48,6 +49,8 @@ export interface AppDeps {
   start?: ViewState
   /** state.json: quit saves the view there and T the theme. Nothing is saved when absent. */
   statePath?: string
+  /** The theme config.json sets: it wins over a T pick at the next start, and the picker says so. */
+  themePinned?: string
   /** look's themes for the T picker; T is off without them. */
   themes?: Ctx["themes"]
   /** "off" shows every animation's end state at once (VALLOW_MOTION=off, `motion` in config). */
@@ -135,7 +138,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
         ...(current.overlay === "palette" ? { palette: paletteEntries(ctx) } : {}),
         ...(current.overlay === "menu" ? { menu: footerHints(ctx) } : {}),
         ...(current.overlay === "themes" && ctx.themes
-          ? { themes: ctx.themes.names().map((name) => ({ name, ...kindOf(name) })) }
+          ? { themes: ctx.themes.names().map((name) => ({ name, ...kindOf(name) })), ...(deps.themePinned ? { themePinned: deps.themePinned } : {}) }
           : {}),
         ...(fs ? { first: fs } : {}),
         scrolling: scrolling(),
@@ -227,8 +230,15 @@ export function vallowApp(deps: AppDeps): VallowApp {
       if (hit.kind === "row" || hit.kind === "panel" || hit.kind === "tab") {
         const p = hit.panel
         select(p, selectedIndex(s, { ...current, panel: p }, p) + d)
-      } else if (hit.kind === "preview" && selectedRow(s, current)) {
-        ctx.setView({ ...current, previewScroll: current.previewScroll + d })
+      } else if (hit.kind === "preview") {
+        // the same bounds as the keys: the file's first line to its last
+        const row = selectedRow(s, current)
+        if (row) {
+          const base = Math.max(row.at.line, 1)
+          const total = loadSource(s.root, row.at.path)?.lines.length ?? Infinity
+          const previewScroll = Math.max(1 - base, Math.min(current.previewScroll + d, total - base))
+          if (previewScroll !== current.previewScroll) ctx.setView({ ...current, previewScroll })
+        }
       }
       return true
     }
@@ -295,19 +305,24 @@ function kindOf(name: string): { kind?: string } {
 /**
  * The T picker's themes: `terminal` first (once the terminal has said its
  * colours), then dark, then light. A quick run of j presses loads themes
- * out of order, so only the last one asked for is applied.
+ * out of order, so only the last one asked for is applied. `current` is
+ * that last name even while it loads, so enter keeps what the user picked.
  */
 export function themeControl(redraw: () => void): NonNullable<Ctx["themes"]> {
   const rank = (n: string) => (n === "terminal" ? 0 : themeKind(n) === "light" ? 2 : 1)
   const ordered = [...themeNames].sort((a, b) => rank(a) - rank(b))
   let asked = 0
+  let wanted: string | undefined
   return {
     names: () => ordered.filter((n) => n !== "terminal" || terminalColors() !== undefined),
-    current: () => currentTheme().name,
+    current: () => wanted ?? currentTheme().name,
     set(name) {
       const n = ++asked
+      wanted = name
       void loadTheme(name).then((t) => {
-        if (!t || n !== asked) return
+        if (n !== asked) return
+        wanted = undefined
+        if (!t) return
         setTheme(t)
         redraw()
       })
@@ -316,7 +331,7 @@ export function themeControl(redraw: () => void): NonNullable<Ctx["themes"]> {
 }
 
 /** Runs the TUI until the user quits, and the first run of the engine. Returns the exit code. */
-export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "statePath" | "themes" | "paletteWatcher" | "motion">): Promise<number> {
+export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "statePath" | "themes" | "themePinned" | "paletteWatcher" | "motion">): Promise<number> {
   const { config, issues } = loadConfig(undefined, { themes: themeNames })
   const bound = bindCommands(commands, config.keybindings)
   const path = statePath()
@@ -333,6 +348,7 @@ export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "stat
     start: startView(deps.store.get().root, path),
     statePath: path,
     themes: themeControl(() => redraw()),
+    ...(config.theme ? { themePinned: config.theme } : {}),
     paletteWatcher,
     motion: motionMode(process.env, config.motion),
   })

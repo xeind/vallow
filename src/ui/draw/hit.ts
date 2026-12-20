@@ -27,7 +27,7 @@ export function hitAt(screen: Rect, s: Session, v: ViewState, x: number, y: numb
     if (!inside(r, x, y)) continue
     if (l.bucket === "narrow" && y === r.y) {
       let at = r.x + TABS_INDENT
-      for (const t of panelTabs(s, r.columns - 6)) {
+      for (const t of panelTabs(s, v, r.columns - 6)) {
         at += t.gap
         const end = at + widthOf(t.name) + widthOf(t.count)
         if (x >= at && x < end) return { kind: "tab", panel: t.panel }
