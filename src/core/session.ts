@@ -1,6 +1,6 @@
 // The session reducer: the only code that changes a Session. Clients send
 // SessionActions; views read the Session and never change it.
-import type { Note, RunResult, Session } from "./types.ts"
+import type { Mark, Note, RunResult, Session } from "./types.ts"
 
 export type SessionAction =
   | { type: "run-started"; at: number }
@@ -9,9 +9,13 @@ export type SessionAction =
   | { type: "focus"; findingId: string }
   | { type: "note-added"; note: Note }
   | { type: "note-removed"; noteId: string }
+  /** Replaces a mark with the same id. */
+  | { type: "mark-added"; mark: Mark }
+  /** Clears the finding's marks, or every mark without findingId. */
+  | { type: "marks-cleared"; findingId?: string }
 
 export function createSession(root: string, engine: string): Session {
-  return { root, engine, run: { state: "idle" }, notes: [] }
+  return { root, engine, run: { state: "idle" }, notes: [], marks: [] }
 }
 
 export function reduce(s: Session, a: SessionAction): Session {
@@ -22,8 +26,10 @@ export function reduce(s: Session, a: SessionAction): Session {
       const startedAt = s.run.state === "running" ? s.run.startedAt : a.at
       const ids = a.result.findings.map((f) => f.id)
       const focus = s.focus !== undefined && ids.includes(s.focus) ? s.focus : undefined
+      const live = new Set(ids)
       return {
         ...s,
+        marks: s.marks.filter((m) => live.has(m.findingId)),
         run: { state: "done", finishedAt: a.at, durationMs: a.at - startedAt },
         result: a.result,
         baseline: s.baseline ?? ids,
@@ -39,6 +45,12 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, notes: [...s.notes, a.note] }
     case "note-removed":
       return { ...s, notes: s.notes.filter((n) => n.id !== a.noteId) }
+    case "mark-added":
+      return { ...s, marks: [...s.marks.filter((m) => m.id !== a.mark.id), a.mark] }
+    case "marks-cleared": {
+      const { findingId } = a
+      return { ...s, marks: findingId === undefined ? [] : s.marks.filter((m) => m.findingId !== findingId) }
+    }
   }
 }
 

@@ -58,6 +58,24 @@ test("focus drops when its finding is fixed and survives when it is not", () => 
   assert.equal(s.focus, undefined)
 })
 
+test("marks: same id replaces, clear by finding or all, and a fixed finding drops its marks", () => {
+  const mark = (id: string, findingId: string) => ({ id, findingId, tone: "warning" as const, createdAt: "2026-12-20" })
+  const a = unused("a", 1).id
+  const b = unused("b", 2).id
+  let s = reduce(createSession("/p", "fallow"), { type: "run-finished", at: 1, result: result(unused("a", 1), unused("b", 2)) })
+  s = reduce(s, { type: "mark-added", mark: mark("m1", a) })
+  s = reduce(s, { type: "mark-added", mark: { ...mark("m1", a), label: "again" } })
+  s = reduce(s, { type: "mark-added", mark: mark("m2", b) })
+  assert.deepEqual(s.marks.map((m) => [m.id, m.label]), [["m1", "again"], ["m2", undefined]])
+  s = reduce(s, { type: "run-finished", at: 2, result: result(unused("b", 2)) })
+  assert.deepEqual(s.marks.map((m) => m.id), ["m2"])
+  s = reduce(s, { type: "mark-added", mark: mark("m3", b) })
+  s = reduce(s, { type: "marks-cleared", findingId: a })
+  assert.equal(s.marks.length, 2)
+  s = reduce(s, { type: "marks-cleared" })
+  assert.equal(s.marks.length, 0)
+})
+
 test("notes are added and removed by id", () => {
   const note = { id: "n1", author: "agent" as const, findingId: "f", body: "dead since v2", createdAt: "2026-12-20" }
   let s = reduce(createSession("/p", "fallow"), { type: "note-added", note })

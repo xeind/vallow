@@ -69,7 +69,21 @@ export interface TargetFinding extends FindingBase {
   effort: string
 }
 
-export type Finding = DeadCodeFinding | CloneFinding | ComplexityFinding | HotspotFinding | TargetFinding
+export interface FlagFinding extends FindingBase {
+  type: "flag"
+  name: string
+  /** "environment_variable", "sdk_call", "config_object" and so on. */
+  kind: string
+  confidence?: string
+  /** Days since the oldest surviving read site; only with `flags --retirement`. */
+  ageDays?: number
+  /** Why fallow thinks the flag can go, e.g. "single-read-site". */
+  reasons: string[]
+  sites: Location[]
+  actions: Action[]
+}
+
+export type Finding = DeadCodeFinding | CloneFinding | ComplexityFinding | HotspotFinding | TargetFinding | FlagFinding
 
 export type Panel = "dead-code" | "dupes" | "health"
 
@@ -82,6 +96,7 @@ export function panelOf(f: Finding): Panel {
     case "complexity":
     case "hotspot":
     case "target":
+    case "flag":
       return "health"
   }
 }
@@ -113,6 +128,17 @@ export interface Note {
   createdAt: string
 }
 
+export type MarkTone = "info" | "warning" | "error" | "dim"
+
+/** An agent's highlight on a finding, like `hunk session highlight`. */
+export interface Mark {
+  id: string
+  findingId: string
+  tone: MarkTone
+  label?: string
+  createdAt: string
+}
+
 export type RunState =
   | { state: "idle" }
   | { state: "running"; startedAt: number }
@@ -127,5 +153,6 @@ export interface Session {
   /** Finding ids of the first successful run: what "fixed" is measured against. */
   baseline?: string[]
   notes: Note[]
+  marks: Mark[]
   focus?: string
 }

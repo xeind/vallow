@@ -15,7 +15,14 @@
     "check:native": "tui check src/main.ts --no-tsc"
   },
   "dependencies": {
-    "tui": "0.5.2"
+    "@shikijs/engine-javascript": "4.6.1",
+    "@shikijs/langs": "4.6.1",
+    "@shikijs/langs-precompiled": "4.6.1",
+    "@shikijs/primitive": "4.6.1",
+    "@shikijs/themes": "4.6.1",
+    "tree-sitter-wasms": "0.1.13",
+    "tui": "0.5.2",
+    "web-tree-sitter": "0.22.6"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

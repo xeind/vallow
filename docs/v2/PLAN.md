@@ -5,6 +5,8 @@ rex-pack moved to. The model is Vim to Neovim: keep what users already know
 (the panels and keys), then move the logic into a headless core. The TUI, a
 CLI, an agent skill and Neovim then all become clients of that core.
 
+Features, their sources and their checks are in `docs/v2/ROADMAP.md`.
+
 Decisions, 2026-12-20:
 
 | Question | Decision |
@@ -59,16 +61,35 @@ one line in `docs/v2/REQUESTS.md`: `[from → owner] file:line: change. Why: …
 
 | Path | Owner |
 | --- | --- |
-| `package.json`, `tsconfig.json`, `.agents/verify.sh`, `scripts/` | core |
-| `src/core/` (types, session reducer, finding ids) | core |
-| `src/engines/` (Engine interface, fallow adapter, fixtures) | engine |
-| `src/ui/draw/`, `src/ui/theme/`, `src/ui/motion/` | ui |
-| `src/ui/commands.ts`, `src/ui/keys.ts`, `src/ui/flows/`, `src/config/` | ux |
+| `package.json`, `package-lock.json`, `tsconfig.json`, `.agents/verify.sh`, `scripts/` | core |
+| `src/core/` (types, ids, session reducer, store) | core |
+| `src/analysis/` (dupe ancestry; later, our own checks) | core |
+| `src/engines/` (fallow adapter, fixtures) | engine |
+| `src/ui/draw/`, `src/ui/theme/`, `src/ui/motion/`, `src/ui/app.ts`, `src/main.ts` | ui |
+| `src/ui/state.ts` (ViewState), `src/ui/commands.ts`, `src/ui/keys.ts`, `src/ui/flows/`, `src/config/` | ux |
 | `src/session/` (socket server and client), `src/cli/`, `skills/vallow-review/` | agent-api |
-| `src/main.ts`, `src/ui/app.ts` (wiring only) | core |
 | `README.md`, `docs/` | whoever ships the feature, one section each |
 | Go code (`main.go`, `internal/`, `go.*`) | nobody until v2 reaches parity; core deletes it at release |
 | `~/dev/vallow.nvim` | nvim (Wave 2) |
+
+**core** is the coordinating session that wrote this plan. New npm
+dependencies are a request to core: one line naming the package, the
+exact version and why.
+
+### The ui ↔ ux contract
+
+- ux owns `src/ui/state.ts`: `ViewState` (focused panel, selection per
+  panel, scroll, filter text, open overlay, toasts) and `initialView()`.
+  ux writes it first and posts `[ux → ui] state.ts ready` in REQUESTS.md.
+- ux owns `src/ui/commands.ts`: `commands: Command[]`, where
+  `Command = { id, keys, label, group, enabled(ctx), run(ctx) }` and
+  `ctx = { store, view, setView, engine, app }`. Help and footer hints are
+  built from this table, not written by hand (Hunk's method).
+- ui's `app.ts` owns the `runApp` loop: it calls `view(frame, store.get(),
+  viewState)` to draw and `handleKey(key, ctx)` from ux to act. Views read
+  state and never change it.
+- Until `state.ts` lands, ui draws against a local stub of the same name
+  and swaps it for the real one.
 
 ## Waves
 
