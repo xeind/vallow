@@ -3,7 +3,7 @@
 // `introduced: true`; the result lists those ids.
 import { uniqueIds } from "../core/id.ts"
 import type { Finding, RunResult } from "../core/types.ts"
-import { clone, complexity, deadCodeSections } from "./convert.ts"
+import { clone, complexity, deadCodeSections, diagnostics } from "./convert.ts"
 import { arr, num, obj, parseEnvelope, str } from "./json.ts"
 
 export function parseAudit(text: string): RunResult {
@@ -20,10 +20,12 @@ export function parseAudit(text: string): RunResult {
   }
   // uniqueIds keeps the order, so the flags still line up with the findings.
   const findings = uniqueIds(pairs.map((p) => p.finding))
+  const diags = diagnostics(obj(root["dead_code"])["workspace_diagnostics"])
   return {
     engineVersion: str(root["version"]),
     elapsedMs: num(root["elapsed_ms"]),
     findings,
+    ...(diags.length > 0 ? { diagnostics: diags } : {}),
     audit: {
       base: str(root["base_ref"]),
       verdict: str(root["verdict"]),

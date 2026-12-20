@@ -13,6 +13,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import type { Finding } from "../core/types.ts"
 import { parseAudit } from "./audit.ts"
+import { isDegraded } from "../core/types.ts"
 import { parseReport } from "./convert.ts"
 import { issueType, parseExplanation } from "./explain.ts"
 import { fallowEngine } from "./fallow.ts"
@@ -76,6 +77,32 @@ test("severity: absent from the report means absent on the finding", () => {
   delete raw.health.findings[0].severity
   const f = parseReport(JSON.stringify(raw)).findings.find((x) => x.type === "complexity")
   assert.ok(f?.type === "complexity" && !("severity" in f))
+})
+
+test("degraded-3.33.1.json: a file that did not parse is a degrading diagnostic", () => {
+  const r = parseReport(fixtureText("degraded-3.33.1.json"))
+  const parse = r.diagnostics?.find((d) => d.code === "source-parse-degraded")
+  assert.ok(parse)
+  assert.equal(parse.path, "src/b.ts")
+  assert.equal(parse.degradesAnalysis, true)
+  assert.match(parse.message, /Parsed 'src\/b\.ts' with 1 error/)
+  assert.equal(isDegraded(r), true)
+})
+
+test("diagnostics: informational ones do not degrade; a report with none has no key", () => {
+  const raw = JSON.parse(fixtureText("degraded-3.33.1.json"))
+  raw.workspace_diagnostics = raw.workspace_diagnostics.filter((d: { kind: string }) => d.kind === "boundaries-not-configured")
+  const info = parseReport(JSON.stringify(raw))
+  assert.equal(info.diagnostics?.length, 1)
+  assert.equal(isDegraded(info), false)
+  delete raw.workspace_diagnostics
+  assert.equal("diagnostics" in parseReport(JSON.stringify(raw)), false)
+})
+
+test("diagnostics: audit reads them from its dead_code section", () => {
+  const a = parseAudit(fixtureText("audit-3.33.1.json"))
+  assert.deepEqual(a.diagnostics?.map((d) => d.code), ["node-modules-missing", "boundaries-not-configured", "rule-packs-not-configured"])
+  assert.equal(isDegraded(a), true)
 })
 
 // --- suppress

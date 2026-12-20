@@ -2,7 +2,7 @@
 // checked by hand: a native build throws on an unchecked cast where Node
 // would not.
 import { findingId, uniqueIds } from "../core/id.ts"
-import type { Action, Finding, Location, RunResult } from "../core/types.ts"
+import type { Action, Diagnostic, Finding, Location, RunResult } from "../core/types.ts"
 import { arr, num, obj, parseEnvelope, str, strs } from "./json.ts"
 import type { Obj } from "./json.ts"
 
@@ -20,6 +20,24 @@ export function actions(v: unknown): Action[] {
 }
 
 export const ENGINE = "fallow"
+
+/**
+ * fallow's `workspace_diagnostics`: warnings about the run itself. One with
+ * `degrades_analysis` (a file that did not parse, node_modules missing)
+ * means findings may be missing, so a client must not count them as fixed.
+ */
+export function diagnostics(v: unknown): Diagnostic[] {
+  return arr(v).map((d) => {
+    const o = obj(d)
+    const path = str(o["path"])
+    return {
+      code: str(o["kind"]),
+      message: str(o["message"]),
+      ...(path ? { path } : {}),
+      degradesAnalysis: o["degrades_analysis"] === true,
+    }
+  })
+}
 
 /** Arrays under a dead-code object that are not findings. */
 const NOT_FINDINGS = new Set(["workspace_diagnostics", "next_steps"])
@@ -157,10 +175,12 @@ export function parseReport(text: string): RunResult {
   for (const t of arr(health["targets"])) findings.push(target(t))
 
   const score = obj(health["health_score"])
+  const diags = diagnostics(root["workspace_diagnostics"])
   return {
     engineVersion: str(root["version"]),
     elapsedMs: num(root["elapsed_ms"]),
     findings: uniqueIds(findings),
+    ...(diags.length > 0 ? { diagnostics: diags } : {}),
     ...("score" in score ? { healthScore: { score: num(score["score"]), grade: str(score["grade"]) } } : {}),
   }
 }
