@@ -6,13 +6,20 @@
   "type": "module",
   "private": true,
   "bin": {
-    "vallow": "src/main.ts"
+    "vallow": "dist/js/main.js"
   },
+  "files": [
+    "dist/js",
+    "skills",
+    "README.md"
+  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "start": "node src/main.ts",
+    "build": "rm -rf dist/js && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "typecheck": "tsc -p .",
     "test": "node --test 'src/**/*.test.ts'",
     "check:native": "tui check src/main.ts --no-tsc"

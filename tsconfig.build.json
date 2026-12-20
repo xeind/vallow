@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "rewriteRelativeImportExtensions": true,
+    "outDir": "dist/js",
+    "rootDir": "src",
+    "sourceMap": false
+  },
+  "exclude": ["src/**/testdata", "src/**/*.test.ts", "src/ui/motion/harness.ts", "src/ui/motion/measure_vallow.mjs"]
+}
