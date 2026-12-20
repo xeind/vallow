@@ -11,6 +11,7 @@ import {
   commands,
   dispatchKey,
   followFocus,
+  KEY_SEQUENCE_MS,
   footerHints,
   helpEntries,
   hintEntries,
@@ -267,8 +268,9 @@ test("? help is modal: keys behind it do nothing, esc closes, q quits", async ()
 
 test("help lists exactly the enabled panel commands", async () => {
   const h = await harness({ findings: [] })
+  // app.interrupt (ctrl+c) shares app.quit's row.
   const expected = (ctx: Ctx) =>
-    commands.filter((c) => c.modes.includes("normal") && c.enabled(ctx)).map((c) => c.id)
+    commands.filter((c) => c.modes.includes("normal") && c.enabled(ctx) && c.id !== "app.interrupt").map((c) => c.id)
   const empty = helpEntries(h.ctx).map((e) => e.id)
   assert.deepEqual(empty, expected(h.ctx))
   assert.ok(!empty.includes("finding.open"), "nothing to open in an empty panel")
@@ -881,4 +883,59 @@ test("user keybindings replace a command's keys and take them from defaults", as
   await h.press("down")
   assert.equal(cursor(h), 1, "down still moves")
   assert.ok(helpEntries(h.ctx).find((e) => e.id === "app.quit")?.keys.includes("x"))
+})
+
+test("agy B1: keys typed in one burst after : or / go to the palette or filter, not to normal mode", async () => {
+  const h = await harness({ record: true })
+  h.ctx.delegate = async () => ({ pane: "block:x" })
+  const before = readFileSync(join(h.root, "a.ts"), "utf8")
+  await h.type(":dupes")
+  assert.equal(h.ctx.view.overlay, "palette")
+  assert.equal(h.ctx.view.palette.query, "dupes")
+  await h.press("escape")
+  await h.type("/quit")
+  assert.equal(h.ctx.view.filter.text, "quit")
+  assert.equal(readFileSync(join(h.root, "a.ts"), "utf8"), before, "s did not suppress")
+  assert.deepEqual(h.ctx.store.get().delegations, [], "p started no agent")
+  assert.equal(h.runs, 0)
+  assert.equal(h.quits, 0)
+})
+
+test("agy S1: ctrl+c quits from every mode; q stays text in the filter and palette", async () => {
+  for (const open of [["/"], [":"], ["a"], ["?"], ["T"], []]) {
+    const h = await harness()
+    h.ctx.themes = fakeThemes("nightingale").themes
+    await h.press(...open)
+    if (open[0] === "/" || open[0] === ":") {
+      await h.press("q")
+      assert.equal(h.quits, 0, `q types in ${open[0]}`)
+    }
+    await h.press("ctrl+c")
+    assert.equal(h.quits, 1, `ctrl+c after ${open.join(" ") || "nothing"}`)
+  }
+})
+
+test("agy S2: ] waits for its n only briefly, then n toggles agent notes again", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const h = await harness()
+  h.ctx.store.dispatch(note("n1", "gamma", "user"))
+  await h.press("]")
+  assert.equal(h.ctx.view.keyPrefix, "]")
+  t.mock.timers.tick(KEY_SEQUENCE_MS)
+  assert.equal(h.ctx.view.keyPrefix, undefined, "the ]… badge goes away")
+  await h.press("n")
+  assert.equal(h.ctx.view.agentNotesShown, false, "n hides agent notes, it does not jump")
+  await h.press("]", "n")
+  assert.equal(selectedId(h), "gamma", "] n in quick succession still jumps")
+})
+
+test("agy S3: enter keeps the highlighted theme even before it has loaded, and says when config pins one", async () => {
+  const h = await harness()
+  const f = fakeThemes("nightingale")
+  // set() loads asynchronously: current() lags behind the picker.
+  h.ctx.themes = { ...f.themes, set: () => {}, pinned: "nord" }
+  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  await h.press("T", "j", "j", "enter")
+  assert.equal(loadState(h.ctx.statePath).theme, "github-light")
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /config\.json sets theme "nord"/)
 })
