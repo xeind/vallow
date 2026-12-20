@@ -94,6 +94,29 @@ exact version and why.
 - Until `state.ts` lands, ui draws against a local stub of the same name
   and swaps it for the real one.
 
+## Worktrees (from 2026-12-20)
+
+Each code session works in its own git worktree, so one session's
+half-done edit never fails another's checks.
+
+| Session | Worktree | Branch |
+| --- | --- | --- |
+| core, review | `~/dev/vallow` | `main` |
+| engine, ux, ui, agent-api, motion, look | `~/dev/vallow-<name>` | `v2/<name>` |
+
+- Edit only inside your worktree. `node_modules` is a link to the main
+  checkout's; dependencies are still a request to core.
+- `docs/v2/REQUESTS.md` is read and written at its main path,
+  `/Users/xein/dev/vallow/docs/v2/REQUESTS.md`, never in a worktree.
+- To land work: `sh .agents/verify.sh` passes in your worktree, write
+  `/tmp/vallow-commit-<name>.txt` (paths, blank line, message), and post
+  `[<name> → core] ready to merge`. Stop editing until core answers.
+- core commits it on your branch, merges the branch into `main`
+  (`git merge --no-ff`), runs verify on `main`, then merges `main` back
+  into your branch so you have everyone's work. The user approved these
+  merges in advance; core reports each one.
+- Sessions make no git writes themselves.
+
 ## Waves
 
 ### Wave 0: core, one session, before any parallel work
