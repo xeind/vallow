@@ -10,7 +10,7 @@ import type { Engine, FlagFinding, RunResult } from "../../core/types.ts"
 import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
 import { type AppDeps, themeControl, vallowApp } from "../app.ts"
-import { initialView } from "../state.ts"
+import { initialView, type ViewState } from "../state.ts"
 import { currentTheme, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
 import { ancestryIdle } from "./ancestry.ts"
 import { alignedRows, wordChanges } from "./compare.ts"
@@ -178,8 +178,8 @@ test("200×60: notes badge the row and fill the notes column, a mark tints its r
   await press("2")
   matchesScreen("agent-200x60", t.screen())
   const s = t.screen().join("\n")
-  for (const want of ["◆1", "Notes  1", "◆ agent  5m ago", "│ Both cards build", " check "]) assert.ok(s.includes(want), `missing ${want}`)
-  assert.ok(!s.includes(" Notes 1 "), "the detail leaves the thread to the column")
+  for (const want of ["◆1", "Comments  1", "◆ agent  5m ago", "│ Both cards build", " check "]) assert.ok(s.includes(want), `missing ${want}`)
+  assert.ok(!s.includes(" Comments 1 "), "the detail leaves the thread to the column")
   // the marked clone (the Footer one, not selected) rests on a warning tint
   const span = t.find("Footer.astro:99 ↔")
   assert.ok(span)
@@ -194,7 +194,7 @@ test("120×40: panels beside the detail; the thread sits under the stats", async
   await press("2")
   matchesScreen("agent-120x40", t.screen())
   const s = t.screen().join("\n")
-  for (const want of ["1 Dead Code", "2 Dupes", "3 Health", "Notes 1", "◆ agent  5m ago"]) assert.ok(s.includes(want), `missing ${want}`)
+  for (const want of ["1 Dead Code", "2 Dupes", "3 Health", "Comments 1", "◆ agent  5m ago"]) assert.ok(s.includes(want), `missing ${want}`)
 })
 
 test("complexity takes its colour from fallow's severity, not from the thresholds it passed", () => {
@@ -512,9 +512,93 @@ test("T keeps the theme the user picked even before it has loaded, and says when
 })
 
 test("the theme picker's title names the theme config.json sets", async () => {
-  const { t, press } = setup(120, 40, report(), ROOT, { themes: themeControl(() => {}), themePinned: "nightingale" })
+  const { t, press } = setup(120, 40, report(), ROOT, { themes: themeControl(() => {}, "nightingale") })
   await press("T")
   assert.ok(t.find("Theme · config.json sets nightingale"))
   await press("escape")
   setTheme(nightingaleTheme)
+})
+
+// ── wave 3: comments and the agent loop ──────────────────────────────────
+
+const ago = (min: number) => new Date(T0 + 1000 - min * 60_000).toISOString()
+
+/** Two threads on the clone (one answered, one resolved) and an open comment on the first Dead Code finding. */
+function withThreads(store: Store, deadId: string): void {
+  const add = (id: string, author: "user" | "agent", findingId: string, body: string, min: number, replyTo?: string) =>
+    store.dispatch({ type: "note-added", note: { id, author, findingId, body, createdAt: ago(min), ...(replyTo ? { replyTo } : {}) } })
+  add("c1", "user", CLONE, "Why do these two differ at all? Pick one.", 30)
+  add("c2", "agent", CLONE, "HeroSection's copy adds an aria-label; I will keep that one.", 10, "c1")
+  add("c3", "user", CLONE, "Rename the prop too.", 60)
+  store.dispatch({ type: "note-resolved", noteId: "c3", at: ago(5) })
+  add("c4", "user", deadId, "Is this really unused? The docs build imports it.", 2)
+}
+
+test("200×60: threads nest replies, a resolved one draws dim with ✓, rows show ✎N and ◆N, the status counts open comments", async () => {
+  const { store, t, press } = setup(200, 60)
+  const dead = store.get().result?.findings[0]?.id ?? ""
+  withThreads(store, dead)
+  await press("2")
+  matchesScreen("comments-200x60", t.screen())
+  const s = t.screen().join("\n")
+  assert.ok(s.includes("✎ 2 open"), "the status line counts the open threads")
+  assert.ok(s.includes("✎1 ◆1"), "the clone row: one open comment, one agent reply")
+  assert.ok(s.includes("↳ ◆ agent"), "the reply sits under its comment")
+  const resolved = t.find("✓ ✎ you")
+  assert.ok(resolved, "the resolved thread")
+  assert.equal(t.cell(resolved.x + 2, resolved.y).fg, nightingale.dim.toLowerCase(), "draws dim")
+  await press("n")
+  assert.ok(!t.screen().join("\n").includes("◆1"), "n hides the agent's replies, not the user's comments")
+  assert.ok(t.screen().join("\n").includes("✎1"))
+})
+
+test("80×24: a thread with no room beside the code is named in one line, with its key", async () => {
+  const { store, t, press } = setup(80, 24)
+  withThreads(store, store.get().result?.findings[0]?.id ?? "")
+  await press()
+  matchesScreen("comments-80x24", t.screen())
+  assert.ok(t.find("✎ 1 comment · t reads the thread"))
+  assert.ok(t.find("▌  58 "), "the code keeps its place")
+})
+
+test("the composer opens over the bottom of the Detail pane, with the draft and where it goes", async () => {
+  for (const [w, h] of [[200, 60], [80, 24]] as const) {
+    const start = { ...initialView(), panel: "dupes" as const, overlay: "composer", composer: { findingId: CLONE, replyTo: "c2", text: "Good, but keep\nthe old name as an alias." } }
+    const { store, t, press } = setup(w, h, report(), ROOT, { start: start as ViewState })
+    withThreads(store, "")
+    await press()
+    matchesScreen(`composer-${w}x${h}`, t.screen())
+    assert.ok(t.find("Reply to ◆ agent"))
+    assert.ok(t.find("the old name as an alias.▏"), "the cursor after the last character")
+    assert.ok(t.find("ctrl+s save"))
+  }
+})
+
+test("A lists agent panes with the open count in the title", async () => {
+  const entries = [{ label: "agy · block 3", detail: "agy" }, { label: "new pi beside vallow", detail: "new" }, { label: "copy prompt", detail: "copy" }]
+  const start = { ...initialView(), overlay: "agents", agentPicker: { index: 0, entries } }
+  const { store, t, press } = setup(120, 40, report(), ROOT, { start: start as ViewState })
+  withThreads(store, store.get().result?.findings[0]?.id ?? "")
+  await press()
+  matchesScreen("agents-120x40", t.screen())
+  assert.ok(t.find("Send 2 open comments to"))
+  assert.ok(t.find("new pi beside vallow"))
+})
+
+test("thread mode marks the selected note and gives the thread the preview's room", async () => {
+  const start = { ...initialView(), panel: "dupes" as const, thread: { findingId: CLONE, index: 1 } }
+  const { store, t, press } = setup(120, 40, report(), ROOT, { start: start as ViewState })
+  withThreads(store, "")
+  await press()
+  const reply = t.find("↳ ◆ agent")
+  assert.ok(reply)
+  assert.equal(t.cell(reply.x - 3, reply.y).text, "▌", "the selected reply carries the bar")
+  assert.ok(!t.find("▌  51 "), "no code preview under the thread")
+})
+
+test("an agent reply toasts where it landed", async () => {
+  const { store, t, press } = setup(120, 40)
+  withThreads(store, "")
+  await press()
+  assert.ok(t.find("agent replied on PullQuoteCard.tsx:51"), t.screen().at(-1))
 })

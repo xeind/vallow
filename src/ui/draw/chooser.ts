@@ -1,6 +1,6 @@
 // A centred box that lists choices with one highlighted: the : palette and
 // the T theme picker. The list scrolls to keep the highlight in view.
-import { center, type Frame, type Rect, text, widthOf } from "tui"
+import { center, type Frame, type Rect, text, widthOf, wrap } from "tui"
 import { ink, palette } from "../theme/roles.ts"
 import { type Entrance, entering, overlayBorder } from "./chrome.ts"
 import { fit } from "./list.ts"
@@ -98,4 +98,35 @@ export function drawChooser(frame: Frame, c: Chooser, enter?: Entrance): void {
     if (row.note) text(frame, box.x + box.columns - 1 - noteW, ry, row.note, ink(frame, { fg: on ? "onSelection" : "dim", ...bg }), line)
   })
   drawScrollbar(frame, r.x + r.columns - 1, box.y, box.rows, c.rows.length, top + 1, box.rows, palette.accent as `#${string}`)
+}
+
+export interface ComposerBox {
+  title: string
+  text: string
+}
+
+/**
+ * The comment composer: a box over the bottom of the Detail pane `area`,
+ * as tall as the text needs (at least 3 lines), the cursor after the last
+ * character. Long text shows its end, where the user types.
+ */
+export function drawComposer(frame: Frame, area: Rect, c: ComposerBox, enter?: Entrance): void {
+  const columns = area.columns
+  const lines = c.text.split("\n").flatMap((l) => (l === "" ? [""] : wrap(l, Math.max(8, columns - 4))))
+  const rows = Math.min(area.rows, Math.max(3, lines.length) + 2)
+  if (columns < 12 || rows < 3) return
+  const r = entering(frame.rect, { x: area.x, y: area.y + area.rows - rows, columns, rows }, enter)
+  for (let y = r.y; y < r.y + r.rows; y++) text(frame, r.x, y, " ".repeat(r.columns), ink(frame, {}), r)
+  const inner = drawPanel(frame, r, {
+    border: overlayBorder(enter),
+    title: [{ text: fit(c.title, columns - 8), style: ink(frame, { fg: "accent", bold: true }) }],
+    footer: [{ text: "ctrl+s save · esc keep draft", style: ink(frame, { fg: "dim" }) }],
+  })
+  const shown = lines.slice(Math.max(0, lines.length - inner.rows))
+  let x = inner.x + 1
+  shown.forEach((l, i) => {
+    x = text(frame, inner.x + 1, inner.y + i, l, ink(frame, { fg: "text" }), inner)
+  })
+  if (c.text === "") text(frame, inner.x + 2, inner.y, "write a comment", ink(frame, { fg: "faint" }), inner)
+  text(frame, x, inner.y + Math.max(0, shown.length - 1), "▏", ink(frame, { fg: "accent" }), inner)
 }

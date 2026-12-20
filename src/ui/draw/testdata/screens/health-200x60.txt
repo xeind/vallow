@@ -1,9 +1,9 @@
  ◆ vallow  src/ui/draw/testdata/project                                                                                                                             ✓ 8 findings · 41 ms   fallow 3.3.0
-╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ public/edge-glow.js:96 ─────────────────────────────────────────────────────╮╭─ Notes  0 ───────────────────────────╮
-│  test only dependencies 1                                                    ││  updateEntry                                                                 ││ No notes yet. An agent adds them     │
-│ 1   @astrojs/mdx                                                package.json ││                                                                              ││ with `vallow session note add`; ]n   │
-│                                                                              ││  File        public/edge-glow.js                                             ││ jumps between them.                  │
-│                                                                              ││  Cyclomatic  20                                                              ││                                      │
+╭─ 1 Dead Code  1 ─────────────────────────────────────────────────────────────╮╭─ public/edge-glow.js:96 ─────────────────────────────────────────────────────╮╭─ Comments  0 ────────────────────────╮
+│  test only dependencies 1                                                    ││  updateEntry                                                                 ││ No comments yet. m comments on the   │
+│ 1   @astrojs/mdx                                                package.json ││                                                                              ││ selected finding; an agent answers   │
+│                                                                              ││  File        public/edge-glow.js                                             ││ in the thread. ]n jumps between      │
+│                                                                              ││  Cyclomatic  20                                                              ││ them.                                │
 │                                                                              ││  Cognitive   21                                                              ││                                      │
 │                                                                              ││  Lines       94                                                              ││                                      │
 │                                                                              ││  Severity    critical                                                        ││                                      │

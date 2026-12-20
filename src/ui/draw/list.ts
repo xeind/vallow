@@ -1,5 +1,6 @@
 // One area panel: the group chips, then the rows of the selected group.
 import { type Frame, type Rect, text, truncate, widthOf } from "tui"
+import { openUserThreads, threadRoot } from "../../core/session.ts"
 import { isDegraded, type Mark, type Panel, type Session } from "../../core/types.ts"
 import { type Group, groupsOf, PANELS, rowsOf, selectedIndex, type ViewState } from "../state.ts"
 import { areaColor, identity, ink, markColor, mix, onColor, palette, severityColor, type Role } from "../theme/roles.ts"
@@ -98,6 +99,25 @@ function scoreRole(score: number | undefined, max: number): Role {
   return score >= (max * 2) / 3 ? "bad" : score >= max / 3 ? "warn" : "dim"
 }
 
+export interface NoteCounts {
+  open: number
+  agent: number
+}
+
+/** Per finding: the user's open threads, and the agent's notes when they show. A resolved thread counts nowhere. */
+export function noteCounts(session: Session, view: ViewState): Map<string, NoteCounts> {
+  const out = new Map<string, NoteCounts>()
+  const at = (id: string) => out.get(id) ?? { open: 0, agent: 0 }
+  for (const n of openUserThreads(session)) out.set(n.findingId, { ...at(n.findingId), open: at(n.findingId).open + 1 })
+  const resolved = new Set(session.notes.filter((n) => n.resolvedAt !== undefined).map((n) => n.id))
+  for (const n of session.notes) {
+    if (n.author !== "agent" || !view.agentNotesShown) continue
+    if (resolved.has(threadRoot(session.notes, n.id)?.id ?? n.id)) continue
+    out.set(n.findingId, { ...at(n.findingId), agent: at(n.findingId).agent + 1 })
+  }
+  return out
+}
+
 interface RowLook {
   ord: string
   noteW: number
@@ -108,8 +128,8 @@ interface RowLook {
   open: boolean
   /** An agent's mark on the finding: tints the row and shows its label. */
   mark: Mark | undefined
-  /** Notes on the finding, and whether an agent wrote any. */
-  notes: { count: number; agent: boolean }
+  /** The user's open comment threads on the finding (✎N), and the agent's notes and replies (◆N). */
+  notes: NoteCounts
   /** How bright the jump highlight is on this row, 0 to 1. */
   flash: number
   /** In a branch review, whether the branch added the finding; undefined outside one. */
@@ -168,13 +188,12 @@ function drawRow(frame: Frame, x: number, y: number, w: number, s: Shown, depth:
     const fg = l.land > 0.01 ? mix(palette.bad, palette.text, 0.6 * l.land) : ("bad" as const)
     badges.push({ text: `✗ ${l.work.agent}`, style: on(fg, true) })
   }
-  if (l.notes.count > 0) {
-    const fg = l.notes.agent ? ("accent" as const) : ("warn" as const)
+  if (l.notes.open > 0) badges.push({ text: `✎${l.notes.open}`, style: on("warn", true) })
+  if (l.notes.agent > 0) {
+    // a new agent reply brightens the badge for a moment (motion's pulse)
     const style =
-      l.pulse > 0.01
-        ? ink(frame, { fg, bg: mix(bg ?? palette.surface, palette[fg], 0.45 * l.pulse), bold: true })
-        : on(fg, true)
-    badges.push({ text: `◆${l.notes.count}`, style })
+      l.pulse > 0.01 ? ink(frame, { fg: "accent", bg: mix(bg ?? palette.surface, palette.accent, 0.45 * l.pulse), bold: true }) : on("accent", true)
+    badges.push({ text: `◆${l.notes.agent}`, style })
   }
   // a short row keeps its title: the label goes first, the tint and bar still show the tone
   const fixedW = x + w - cx - (l.noteW > 0 ? l.noteW + 2 : 1)
@@ -326,12 +345,7 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
   const maxScore = shown.reduce((m, s) => Math.max(m, s.score ?? 0), 0)
   // marks and notes belong to the finding row, not to a clone's locations
   const marks = new Map(session.marks.map((m) => [m.findingId, m]))
-  const notes = new Map<string, { count: number; agent: boolean }>()
-  for (const n of session.notes) {
-    if (n.author === "agent" && !view.agentNotesShown) continue
-    const t = notes.get(n.findingId) ?? { count: 0, agent: false }
-    notes.set(n.findingId, { count: t.count + 1, agent: t.agent || n.author === "agent" })
-  }
+  const notes = noteCounts(session, view)
   const audit = session.result?.audit
   const introduced = audit ? new Set(audit.introduced) : undefined
   const work = workOf(session)
@@ -364,7 +378,7 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
       area,
       open: view.expanded.includes(row.finding.id),
       mark: row.depth === 0 ? marks.get(row.finding.id) : undefined,
-      notes: (row.depth === 0 && notes.get(row.finding.id)) || { count: 0, agent: false },
+      notes: (row.depth === 0 && notes.get(row.finding.id)) || { open: 0, agent: 0 },
       flash: row.depth === 0 && c.flash.findingId === row.finding.id ? c.flash.level : 0,
       introduced: introduced?.has(row.finding.id),
       work: w,

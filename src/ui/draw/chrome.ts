@@ -108,6 +108,8 @@ export interface StatusContext {
   toast: Toast | undefined
   /** A badge before the hints when keys go somewhere else: "actions", "filter", "keys". */
   mode: string
+  /** The user's comment threads still waiting for an answer: "✎ 3 open" while any wait. */
+  open?: number
 }
 
 /** Key hints on the left; the newest toast or the run's error on the right. */
@@ -123,6 +125,8 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
   let x = r.x + 1
   // the mode badge never drops: it says where keys go
   if (c.mode) x = text(frame, x, r.y, ` ${c.mode} `, ink(frame, { fg: "surface", bg: "accent", bold: true }), r) + 1
+  // like the mode, the open count never drops: it is what the user is waiting on
+  if (c.open) x = text(frame, x, r.y, `✎ ${count(c.open)} open`, ink(frame, { fg: "warn", bold: true }), r) + 2
   for (const h of fitHints(c.hints, limit - x)) {
     const keys = h.keys[0] ?? ""
     x = text(frame, x, r.y, ` ${keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), r)
