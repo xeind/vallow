@@ -1,14 +1,14 @@
 // Themes from outside: a Shiki (VS Code) editor theme, or the terminal's own
 // palette. Both fill the same roles, then rescue them to the contrast rules
 // in docs/v2/ux/look.md ("Roles").
-import { distance, type Hex, isDark, mixHex, parseHex, ratio, rescue } from "./contrast.ts"
+import { chroma, distance, type Hex, hueDistance, isDark, mixHex, parseHex, ratio, rescue, turnHue } from "./contrast.ts"
 import { nightingale } from "./nightingale.ts"
 import type { Palette, Theme } from "./roles.ts"
 import { buildSyntax, rescueSyntax, scopesOf } from "./syntax.ts"
 
-type Area = "areaDead" | "areaDupes" | "areaHealth"
-/** Raw role colours before the contrast rules. Areas are picked after, from the settled roles. */
-type Draft = Record<Exclude<keyof Palette, Area>, Hex>
+type Picked = "areaDead" | "areaDupes" | "areaHealth" | "noteUser"
+/** Raw role colours before the contrast rules. Areas and noteUser are picked after, from the settled roles. */
+type Draft = Record<Exclude<keyof Palette, Picked>, Hex>
 
 /** Colours closer than this in OKLab read as one: nord's keyword and constant are 0.0 apart. */
 export const MIN_DISTANCE = 0.06
@@ -68,6 +68,37 @@ function distinctIdentity(p: Record<keyof Palette, Hex>): Hex[] {
   return out
 }
 
+/**
+ * How far the ✎ colour sits from what it could be mistaken for. From the
+ * agent's ◆ (accent), its twin badge, by hue: lightness alone let
+ * github-light's navy read as its blue. From a status by distance, and a
+ * little by hue: gruvbox's yellow is 0.11 from its warn but one hue, while
+ * nightingale's pink is 0.046 in hue from bad and still reads apart.
+ */
+export const NOTE_RULES = { hueFromAccent: 0.08, fromStatus: 0.1, hueFromStatus: 0.03 } as const
+
+/** 1 or more when every NOTE_RULES threshold holds; below 1, how close the worst one comes. */
+export function noteScore(c: Hex, accent: Hex, statuses: Hex[]): number {
+  // a grey has no hue to share: against one, only the distance counts (min-light's accent is grey)
+  const hue = (a: Hex, b: Hex, min: number) => (isGrey(a) || isGrey(b) ? Infinity : hueDistance(a, b) / min)
+  return Math.min(
+    isGrey(accent) || isGrey(c) ? distance(c, accent) / NOTE_RULES.fromStatus : hue(c, accent, NOTE_RULES.hueFromAccent),
+    ...statuses.map((s) => Math.min(distance(c, s) / NOTE_RULES.fromStatus, hue(c, s, NOTE_RULES.hueFromStatus))),
+  )
+}
+
+const isGrey = (c: Hex) => chroma(c) < 0.03
+
+/** The user's comment colour: the first candidate that meets NOTE_RULES, else the one that comes closest. */
+function pickNoteUser(candidates: Hex[], accent: Hex, statuses: Hex[]): Hex {
+  let best = candidates[0] ?? accent
+  for (const c of candidates) {
+    if (noteScore(c, accent, statuses) >= 1) return c
+    if (noteScore(c, accent, statuses) > noteScore(best, accent, statuses)) best = c
+  }
+  return best
+}
+
 /** Applies the Roles table's rules, in an order where each ground is final before what sits on it. */
 function settle(d: Draft): Palette {
   const bg = d.background
@@ -92,8 +123,17 @@ function settle(d: Draft): Palette {
     [r.keyword, r.func, r.tag, r.accent, r.constant, r.string],
     r.bad,
   )
+  // the user's comments: a syntax hue that is neither the agent's accent nor a status; failing that,
+  // nightingale's pink, then the accent turned round the hue circle (rose-pine-dawn has no free hue)
+  const turned = [1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6].map((t) => on(turnHue(r.accent, t)))
+  const noteUser = pickNoteUser(
+    [r.keyword, r.tag, r.constant, r.string, r.func, on(nightingale.noteUser as Hex), ...turned].map((c) => rescue(c, [surface], 3)),
+    r.accent,
+    [r.good, r.warn, r.bad],
+  )
   const text = rescue(d.text, [bg, surface], 4.5)
   return {
+    noteUser,
     ...r,
     background: bg,
     surface,

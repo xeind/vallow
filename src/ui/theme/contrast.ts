@@ -90,11 +90,29 @@ function fromOklch({ l: L, c, h }: Lch): Hex {
   return toHex(rgb.map((v) => gamma(Math.min(1, Math.max(0, v))) * 255) as Rgb)
 }
 
+/** `c` with its OKLCH hue turned by `turns` (0..1 of a circle); lightness and chroma kept. */
+export function turnHue(c: Hex, turns: number): Hex {
+  const lch = toOklch(c)
+  return fromOklch({ ...lch, h: lch.h + turns * 2 * Math.PI })
+}
+
 /** Euclidean distance in OKLab: about 0.02 is a just-visible difference. */
 export function distance(a: Hex, b: Hex): number {
   const x = toOklch(a)
   const y = toOklch(b)
   return Math.hypot(x.l - y.l, x.c * Math.cos(x.h) - y.c * Math.cos(y.h), x.c * Math.sin(x.h) - y.c * Math.sin(y.h))
+}
+
+/** OKLCH chroma: under about 0.03 a colour reads as grey. */
+export function chroma(c: Hex): number {
+  return toOklch(c).c
+}
+
+/** Hue separation alone: the chord between the hues on the circle of the smaller chroma. */
+export function hueDistance(a: Hex, b: Hex): number {
+  const x = toOklch(a)
+  const y = toOklch(b)
+  return 2 * Math.min(x.c, y.c) * Math.abs(Math.sin((x.h - y.h) / 2))
 }
 
 /**
