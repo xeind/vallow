@@ -34,6 +34,8 @@ export interface SuppressEdit {
   line: number
   /** The whole inserted line, indent included. */
   text: string
+  /** The finding it hides, so u can tell the session it is back. */
+  findingId: string
 }
 
 export interface ViewState {

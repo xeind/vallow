@@ -539,6 +539,20 @@ test("audit: the list starts with what the branch introduced; i shows inherited 
   assert.deepEqual(ids(), ["small"])
 })
 
+test("review-2 S3b: after j j i the selected row is inside the scrolled window", async () => {
+  // 30 exports in one group, the branch introduced the last three; listRows is 3.
+  const findings = Array.from({ length: 30 }, (_, i) => dead(`e${i}`, "unused-export", "a.ts", i + 1))
+  const h = await harness({ findings, audit: { ...branch, introduced: ["e27", "e28", "e29"] } })
+  await h.press("j", "j", "i")
+  assert.equal(selectedId(h), "e29")
+  const { cursor, offset } = h.ctx.view.panels["dead-code"]
+  assert.ok(offset <= cursor && cursor < offset + h.ctx.app.listRows(), `cursor ${cursor}, offset ${offset}`)
+  await h.press("i")
+  const back = h.ctx.view.panels["dead-code"]
+  assert.equal(selectedId(h), "e29")
+  assert.ok(back.offset <= back.cursor && back.cursor < back.offset + h.ctx.app.listRows(), `cursor ${back.cursor}, offset ${back.offset}`)
+})
+
 test("audit: an agent focusing an inherited finding turns introduced-only off", async () => {
   const h = await harness({ audit: branch })
   followFocus(h.ctx)
@@ -788,6 +802,43 @@ test("review P1: a suppress says how to undo it and is not called fixed", async 
   findings = findings.slice(1)
   await h.press("s")
   assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^suppressed a\.ts:2 · u undo · checked in \d+ms$/)
+})
+
+test("review-2 C2: a degraded run reports no fixes and says the analysis is incomplete", async () => {
+  const h = await harness()
+  const findings = fixture().slice(4)
+  const diagnostics = [{ code: "source-parse-degraded", message: "a.ts did not parse", degradesAnalysis: true }]
+  h.ctx.engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 1, findings, diagnostics }) }
+  await h.press("r")
+  const t = h.ctx.view.toasts.at(-1)
+  assert.match(t?.text ?? "", /^refreshed in \d+ms · analysis incomplete$/)
+  assert.equal(t?.tone, "info", "not success: nothing is known to be fixed")
+})
+
+test("review-2 P1: s and u record the suppression in the session, so a later r does not count it fixed", async () => {
+  const h = await harness()
+  let findings = fixture()
+  h.ctx.engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 1, findings }) }
+  findings = findings.slice(1)
+  await h.press("s")
+  assert.deepEqual(h.ctx.store.get().suppressed, ["alpha"])
+  await h.press("r")
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^refreshed in \d+ms$/, "alpha was suppressed, not fixed")
+  findings = fixture()
+  await h.press("u")
+  assert.deepEqual(h.ctx.store.get().suppressed, [])
+})
+
+test("r counts only findings fixed since the last run, by id", async () => {
+  const h = await harness()
+  let findings = fixture()
+  h.ctx.engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 1, findings }) }
+  // One fixed, one new: the count stays the same, so a before/after count says nothing.
+  findings = [...fixture().slice(1), dead("zeta", "unused-export", "c.ts", 4)]
+  await h.press("r")
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", / · 1 fixed · 1 new$/)
+  await h.press("r")
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^refreshed in \d+ms$/, "alpha was counted on the run that fixed it")
 })
 
 test("review P5: a new filter query starts at its first match", async () => {

@@ -5,9 +5,10 @@ import { spawn, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { Key } from "tui"
+import { fixedIds } from "../core/session.ts"
 import { rerun } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
-import { panelOf, type Engine, type Location, type Panel } from "../core/types.ts"
+import { isDegraded, panelOf, type Engine, type Location, type Panel } from "../core/types.ts"
 import { runCommand as runProcess, splitBlockId, type Launch, type Runner } from "../session/delegate.ts"
 import { diffLaunch } from "./flows/diff.ts"
 import { updateState } from "../config/state.ts"
@@ -215,26 +216,30 @@ function scrollPreview(ctx: Ctx, delta: number): void {
   update(ctx, (v) => ({ ...v, previewScroll: next }))
 }
 
-/** Re-runs the engine and says how it went: the time and the change in findings. */
 /**
  * Re-runs the engine and says how it went: the time and the change in
  * findings. `lead` replaces that change for a run after Vallow's own edit
  * (a suppression is not a fix), so the toast says what happened and how to undo it.
+ * "Fixed" comes from core's fixedIds, which leaves out suppressions and degraded runs.
  */
 export async function runEngine(ctx: Ctx, lead?: string): Promise<void> {
-  const before = ctx.store.get().result?.findings.length
+  const prev = ctx.store.get()
+  const fixedBefore = new Set(fixedIds(prev))
+  const idsBefore = prev.result && !isDegraded(prev.result) ? new Set(prev.result.findings.map((f) => f.id)) : undefined
   const hadRows = rowsOf(ctx.store.get(), ctx.view).length > 0
   await rerun(ctx.store, ctx.engine, ctx.args ?? [])
   const s = ctx.store.get()
   if (s.run.state === "failed") return toast(ctx, s.run.error, "error")
   if (s.run.state !== "done") return
-  const after = s.result?.findings.length ?? 0
   clampCursor(ctx)
   if (hadRows && rowsOf(s, ctx.view).length === 0) focusNextWithRows(ctx)
   if (lead) return toast(ctx, `${lead} · checked in ${s.run.durationMs}ms`)
-  const delta =
-    before === undefined || before === after ? "" : after < before ? ` · ${before - after} fixed` : ` · ${after - before} new`
-  toast(ctx, `refreshed in ${s.run.durationMs}ms${delta}`, after < (before ?? after) ? "success" : "info")
+  const head = `refreshed in ${s.run.durationMs}ms`
+  if (!s.result || isDegraded(s.result)) return toast(ctx, `${head} · analysis incomplete`)
+  const fixed = fixedIds(s).filter((id) => !fixedBefore.has(id)).length
+  const added = idsBefore ? s.result.findings.filter((f) => !idsBefore.has(f.id)).length : 0
+  const parts = [head, ...(fixed ? [`${fixed} fixed`] : []), ...(added ? [`${added} new`] : [])]
+  toast(ctx, parts.join(" · "), fixed > 0 ? "success" : "info")
 }
 
 /** The run emptied the focused panel (its last finding fixed): go to the next one with findings. */
@@ -332,7 +337,8 @@ async function suppressSelected(ctx: Ctx): Promise<void> {
     const r = suppressEdit({ ...row.finding, at: row.at }, path, readFileSync(path, "utf8"))
     if (!r.ok) return toast(ctx, `suppress: ${r.reason}`, "error")
     writeSuppression(r.edit)
-    update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, r.edit] }))
+    ctx.store.dispatch({ type: "suppressed", findingId: row.finding.id })
+    update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, { ...r.edit, findingId: row.finding.id }] }))
     lead = `suppressed ${row.at.path}:${r.edit.line} · u undo`
   } catch (e) {
     return toast(ctx, `suppress: ${e instanceof Error ? e.message : String(e)}`, "error")
@@ -348,6 +354,7 @@ async function undoSuppress(ctx: Ctx): Promise<void> {
   } catch (e) {
     return toast(ctx, `undo: ${e instanceof Error ? e.message : String(e)}`, "error")
   }
+  ctx.store.dispatch({ type: "unsuppressed", findingId: edit.findingId })
   update(ctx, (v) => ({ ...v, suppressed: v.suppressed.slice(0, -1) }))
   await runEngine(ctx, `removed suppression at ${relative(ctx.store.get().root, edit.path)}:${edit.line}`)
 }

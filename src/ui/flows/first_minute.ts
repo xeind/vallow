@@ -3,7 +3,7 @@
 // as command ids, so ui draws the user's own keys for them.
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import type { Session } from "../../core/types.ts"
+import { isDegraded, type Session } from "../../core/types.ts"
 
 export const INSTALL_FALLOW = "npm install -g fallow"
 
@@ -23,7 +23,7 @@ export function hasPackageJson(root: string): boolean {
 
 /**
  * The state to show instead of an empty list, or undefined when the run
- * found something (or has not finished yet). A failed re-run over an
+ * found something, has not finished yet, or was degraded. A failed re-run over an
  * earlier result still says so, so the user knows the list is stale.
  */
 export function firstScreen(s: Session, packageJson: boolean): FirstScreen | undefined {
@@ -53,6 +53,8 @@ export function firstScreen(s: Session, packageJson: boolean): FirstScreen | und
       next: ["app.quit"],
     }
   }
+  // Findings may be missing; ui lists the warnings instead of calling it clean.
+  if (isDegraded(s.result)) return undefined
   return {
     kind: "clean",
     title: "clean",

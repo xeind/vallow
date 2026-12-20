@@ -41,6 +41,13 @@ test("zero findings in a project: clean, with watch as the next step", () => {
   assert.deepEqual(firstScreen(session([]), true)?.next, ["watch.toggle", "run.rerun"])
 })
 
+test("review-2 C2: zero findings from a degraded run are not called clean", () => {
+  const store = createStore("/p", "fake")
+  const diagnostics = [{ code: "source-parse-degraded", message: "a.ts did not parse", degradesAnalysis: true }]
+  store.dispatch({ type: "run-finished", at: 1, result: { engineVersion: "1", elapsedMs: 1, findings: [], diagnostics } })
+  assert.equal(firstScreen(store.get(), true), undefined)
+})
+
 test("findings, or a run still going: nothing to say", () => {
   assert.equal(firstScreen(session([finding]), true), undefined)
   assert.equal(firstScreen(session(undefined), true), undefined)
