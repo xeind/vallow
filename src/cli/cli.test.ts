@@ -1,0 +1,210 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, realpathSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, test } from "node:test"
+import { createStore, type Store } from "../core/store.ts"
+import type { DeadCodeFinding, Engine, Finding, RunResult } from "../core/types.ts"
+import { startSessionServer, type SessionServer } from "../session/server.ts"
+import { runCli, type CliIo } from "./index.ts"
+import { SKILL_TEXT } from "./skill.ts"
+
+function deadCode(id: string, path: string, symbol: string): DeadCodeFinding {
+  return { id, engine: "fake", rule: "unused-export", at: { path, line: 3 }, type: "dead-code", symbol, actions: [] }
+}
+
+const first: Finding[] = [deadCode("aaaa0001", "src/a.ts", "unusedA"), deadCode("bbbb0002", "src/b.ts", "unusedB")]
+
+let dir: string
+let root: string
+let store: Store
+let server: SessionServer
+let nextFindings: Finding[]
+let runs: number
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "vallow-cli-"))
+  root = realpathSync(mkdtempSync(join(tmpdir(), "vallow-repo-")))
+  store = createStore(root, "fake")
+  runs = 0
+  nextFindings = first
+  const engine: Engine = {
+    name: "fake",
+    run: async (): Promise<RunResult> => {
+      runs++
+      return { engineVersion: "1", elapsedMs: 1, findings: nextFindings }
+    },
+  }
+  store.dispatch({ type: "run-started", at: 0 })
+  store.dispatch({ type: "run-finished", at: 5, result: { engineVersion: "1", elapsedMs: 5, findings: first } })
+  server = await startSessionServer({ store, engine, dir })
+})
+
+afterEach(() => server.close())
+
+async function cli(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
+  let out = ""
+  let err = ""
+  const io: CliIo = { out: (t) => (out += t + "\n"), err: (t) => (err += t + "\n"), dir, cwd: root }
+  const code = await runCli(argv, io)
+  return { code, out, err }
+}
+
+test("list shows the live session; get --json selects it with --repo", async () => {
+  const list = await cli("session", "list", "--json")
+  assert.equal(list.code, 0)
+  const sessions = JSON.parse(list.out)
+  assert.equal(sessions.length, 1)
+  assert.equal(sessions[0].id, server.id)
+
+  const get = await cli("session", "get", "--repo", ".", "--json")
+  assert.equal(get.code, 0, get.err)
+  const info = JSON.parse(get.out)
+  assert.equal(info.root, root)
+  assert.equal(info.findings, 2)
+  assert.equal(info.run.state, "done")
+})
+
+test("findings --json returns every finding with its panel", async () => {
+  const r = await cli("session", "findings", "--json")
+  assert.equal(r.code, 0, r.err)
+  const data = JSON.parse(r.out)
+  assert.deepEqual(
+    data.findings.map((f: { id: string; panel: string }) => [f.id, f.panel]),
+    [
+      ["aaaa0001", "dead-code"],
+      ["bbbb0002", "dead-code"],
+    ],
+  )
+  assert.equal(data.focus, null)
+})
+
+test("navigate moves the store's focus and marks the row in findings", async () => {
+  const r = await cli("session", "navigate", server.id, "--finding", "bbbb0002")
+  assert.equal(r.code, 0, r.err)
+  assert.equal(store.get().focus, "bbbb0002")
+  const text = await cli("session", "findings")
+  assert.match(text.out, /^> bbbb0002 /m)
+})
+
+test("navigate to an unknown finding fails and leaves the focus alone", async () => {
+  const r = await cli("session", "navigate", "--finding", "nope")
+  assert.equal(r.code, 1)
+  assert.match(r.err, /no finding nope/)
+  assert.equal(store.get().focus, undefined)
+})
+
+test("note add, list and rm go through the store", async () => {
+  const add = await cli("session", "note", "add", "--finding", "aaaa0001", "--body", "delete this export", "--json")
+  assert.equal(add.code, 0, add.err)
+  const note = JSON.parse(add.out)
+  assert.equal(note.id, "agent-1")
+  assert.deepEqual(
+    store.get().notes.map((n) => [n.id, n.author, n.findingId, n.body]),
+    [["agent-1", "agent", "aaaa0001", "delete this export"]],
+  )
+
+  await cli("session", "note", "add", "--finding=bbbb0002", "--body=second")
+  const list = await cli("session", "note", "list", "--json")
+  assert.deepEqual(
+    JSON.parse(list.out).map((n: { id: string }) => n.id),
+    ["agent-1", "agent-2"],
+  )
+
+  const rm = await cli("session", "note", "rm", "agent-1")
+  assert.equal(rm.code, 0, rm.err)
+  assert.deepEqual(
+    store.get().notes.map((n) => n.id),
+    ["agent-2"],
+  )
+  const again = await cli("session", "note", "rm", server.id, "agent-1")
+  assert.equal(again.code, 1)
+})
+
+test("rerun runs the engine and reports what was fixed", async () => {
+  nextFindings = [first[1] as Finding]
+  const r = await cli("session", "rerun", "--json")
+  assert.equal(r.code, 0, r.err)
+  assert.equal(runs, 1)
+  const info = JSON.parse(r.out)
+  assert.equal(info.findings, 1)
+  assert.equal(info.fixed, 1)
+  const findings = JSON.parse((await cli("session", "findings", "--json")).out)
+  assert.deepEqual(findings.fixed, ["aaaa0001"])
+})
+
+test("mark add and clear go through the store; --focus also moves the focus", async () => {
+  const add = await cli("session", "mark", "add", "--finding", "aaaa0001", "--tone", "warning", "--label", "unused", "--focus", "--json")
+  assert.equal(add.code, 0, add.err)
+  assert.equal(JSON.parse(add.out).id, "mark-1")
+  assert.equal(store.get().focus, "aaaa0001")
+  await cli("session", "mark", "add", "--finding", "bbbb0002")
+  assert.deepEqual(
+    store.get().marks.map((m) => [m.id, m.findingId, m.tone, m.label]),
+    [
+      ["mark-1", "aaaa0001", "warning", "unused"],
+      ["mark-2", "bbbb0002", "info", undefined],
+    ],
+  )
+  const findings = await cli("session", "findings")
+  assert.match(findings.out, /aaaa0001 .*\{warning\}/)
+
+  const one = await cli("session", "mark", "clear", "--finding", "aaaa0001", "--json")
+  assert.deepEqual(JSON.parse(one.out), { cleared: 1 })
+  assert.deepEqual(
+    store.get().marks.map((m) => m.id),
+    ["mark-2"],
+  )
+  await cli("session", "mark", "clear")
+  assert.deepEqual(store.get().marks, [])
+})
+
+test("mark add refuses an unknown finding or tone and leaves no mark", async () => {
+  const unknown = await cli("session", "mark", "add", "--finding", "nope")
+  assert.equal(unknown.code, 1)
+  assert.equal((await cli("session", "mark", "add", "--finding", "aaaa0001", "--tone", "loud")).code, 2)
+  assert.equal((await cli("session", "findings", "--focus")).code, 2)
+  assert.deepEqual(store.get().marks, [])
+})
+
+test("a rerun drops the marks of fixed findings", async () => {
+  await cli("session", "mark", "add", "--finding", "aaaa0001")
+  await cli("session", "mark", "add", "--finding", "bbbb0002")
+  nextFindings = [first[1] as Finding]
+  await cli("session", "rerun")
+  const data = JSON.parse((await cli("session", "findings", "--json")).out)
+  assert.deepEqual(
+    data.marks.map((m: { findingId: string }) => m.findingId),
+    ["bbbb0002"],
+  )
+})
+
+test("two live sessions need --repo or an id", async () => {
+  const other = createStore(join(root, "other"), "fake")
+  const second = await startSessionServer({ store: other, engine: { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 0, findings: [] }) }, dir })
+  try {
+    const bare = await cli("session", "get")
+    assert.equal(bare.code, 1)
+    assert.match(bare.err, /2 live sessions/)
+    const byRepo = await cli("session", "get", "--repo", root, "--json")
+    assert.equal(JSON.parse(byRepo.out).id, server.id)
+    const byId = await cli("session", "get", second.id, "--json")
+    assert.equal(JSON.parse(byId.out).id, second.id)
+  } finally {
+    await second.close()
+  }
+})
+
+test("usage errors exit 2 without touching a session", async () => {
+  assert.equal((await cli("session", "navigate")).code, 2)
+  assert.equal((await cli("session", "note", "add", "--finding", "aaaa0001")).code, 2)
+  assert.equal((await cli("session", "findings", "--bogus")).code, 2)
+  assert.equal((await cli("session", "frobnicate")).code, 2)
+})
+
+test("skill show prints the skill text", async () => {
+  const r = await cli("skill", "show")
+  assert.equal(r.code, 0)
+  assert.equal(r.out, SKILL_TEXT + "\n")
+  assert.match(r.out, /^name: vallow-review$/m)
+})
