@@ -1,0 +1,25 @@
+{
+  "name": "vallow",
+  "version": "2.0.0-dev",
+  "description": "Interactive TUI for fallow findings: dead code, duplicates and health, with a session API for agents.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --test 'src/**/*.test.ts'",
+    "check:native": "tui check src/main.ts --no-tsc"
+  },
+  "dependencies": {
+    "tui": "0.5.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "scriptc": "0.5.2",
+    "typescript": "^5.9.0"
+  }
+}
