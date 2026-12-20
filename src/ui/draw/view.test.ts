@@ -9,10 +9,12 @@ import { createStore, type Store } from "../../core/store.ts"
 import type { Engine, FlagFinding, RunResult } from "../../core/types.ts"
 import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
-import { vallowApp } from "../app.ts"
-import { nightingale } from "../theme/roles.ts"
+import { type AppDeps, themeControl, vallowApp } from "../app.ts"
+import { initialView } from "../state.ts"
+import { currentTheme, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
 import { ancestryIdle } from "./ancestry.ts"
-import { wordChanges } from "./compare.ts"
+import { alignedRows, wordChanges } from "./compare.ts"
+import { truncatePath } from "./list.ts"
 import { show } from "./model.ts"
 
 const here = new URL(".", import.meta.url).pathname
@@ -23,14 +25,15 @@ const T0 = 1_000_000
 
 const idle: Engine = { name: "fallow", run: () => new Promise(() => {}) }
 
-function setup(columns: number, rows: number, result: RunResult | null = report(), root = ROOT) {
+function setup(columns: number, rows: number, result: RunResult | null = report(), root = ROOT, extra: Partial<AppDeps> = {}) {
   const store: Store = createStore(root, "fallow")
   if (result) {
     store.dispatch({ type: "run-started", at: T0 })
     store.dispatch({ type: "run-finished", at: T0 + 41, result })
   }
   const clock = { ms: T0 + 1000 }
-  const v = vallowApp({ store, engine: idle, args: [], now: () => clock.ms })
+  // motion off: a screen shows each animation's end state, so snapshots do not depend on timing
+  const v = vallowApp({ store, engine: idle, args: [], now: () => clock.ms, motion: "off", ...extra })
   const t = createTestApp({ ...v.options, columns, rows })
   v.attach({ redraw: () => t.frame.redraw(), stop: () => {} }, async (fn) => fn())
   t.settle()
@@ -145,7 +148,7 @@ test("a stale flag reads as its name and age", () => {
 const CLONE = "06b08d85" // PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46 in combined-v3.json, the biggest clone
 
 test("an agent's focus jumps the selection, flashes the row and says how to go back", async () => {
-  const { store, t } = setup(80, 24)
+  const { store, t } = setup(80, 24, report(), ROOT, { motion: "on" })
   store.dispatch({ type: "focus", findingId: CLONE })
   await new Promise((r) => setImmediate(r))
   t.settle()
@@ -211,7 +214,7 @@ test("200×60 branch review: the header gives the verdict, introduced findings c
   const { t, press } = setup(200, 60, audit, HEALTH)
   await press()
   matchesScreen("audit-200x60", t.screen())
-  assert.match(t.screen()[0] ?? "", /vs b9ebb20~1 · ✗ fail · 7 introduced · 49 files/)
+  assert.match(t.screen()[0] ?? "", /vs b9ebb20~1 · ✗ fail · 7 introduced · listing introduced · 49 files/)
   const fail = t.find("✗ fail")
   assert.ok(fail)
   assert.equal(t.cell(fail.x, fail.y).fg, nightingale.bad.toLowerCase())
@@ -223,9 +226,10 @@ test("in a branch review, findings the branch inherited draw dim once i shows th
   const added = base.findings.find((f) => f.type === "complexity")?.id ?? ""
   // 120 columns: the three panels side by side, so Health shows beside Dead Code
   const { t, press } = setup(120, 30, { ...base, audit: { base: "main", verdict: "warn", changedFiles: 3, introduced: [added] } })
-  assert.match(t.screen()[0] ?? "", /vs main · ! warn · 1 introduced · 3 files/)
+  assert.match(t.screen()[0] ?? "", /vs main · ! warn · 1 introduced · listing introduced · 3 files/)
   assert.ok(t.find("nothing introduced here"), "Dead Code says why it is empty")
   await press("i")
+  assert.ok(t.find("listing all"), "the header says the lists now hold every finding")
   const kept = t.find("ProjectGrid")
   const mine = t.find("+● updateEntry")
   assert.ok(kept && mine)
@@ -238,7 +242,7 @@ test("a finding handed to pi shows a wave, then settles to ✓ and fades, or sta
   const dead = before.findings[0]
   const hot = before.findings.find((f) => f.type === "complexity")
   assert.ok(dead && hot)
-  const { store, t, clock } = setup(100, 24)
+  const { store, t, clock } = setup(100, 24, report(), ROOT, { motion: "on" })
   store.dispatch({
     type: "delegated",
     delegation: { id: "d-1", findingIds: [dead.id, hot.id], agent: "pi", pane: null, startedAt: T0 + 1000 - 65_000 },
@@ -346,4 +350,126 @@ test("mouse: dragging the divider resizes the panels; in the stacked layout a ta
   narrow.t.click(tab.x, tab.y)
   await narrow.press()
   assert.ok(narrow.t.find("updateEntry"), "Health shows after its tab is clicked")
+})
+
+test(": opens the command palette over the screen; typing narrows it", async () => {
+  const { t, press } = setup(120, 40)
+  await press(":")
+  assert.ok(t.find("Commands"), "the palette's title")
+  assert.ok(t.find("commands"), "the mode badge says where keys go")
+  await press("h", "e", "l", "p")
+  assert.ok(t.find("› help"), "the query line")
+  const row = t.find("help")
+  assert.ok(row)
+  await press("x", "x", "x", "x")
+  assert.ok(t.find("no command matches"))
+})
+
+test("T previews a theme on j, the code preview recolours, and esc goes back", async () => {
+  let redraws = 0
+  const { t, press, v } = setup(120, 40, report(), ROOT, { themes: themeControl(() => redraws++) })
+  try {
+    const key = t.find('"@astrojs/mdx"')
+    assert.ok(key)
+    const before = t.cell(key.x + 1, key.y).fg
+    assert.equal(t.cell(0, 30).bg, "default", "nightingale keeps the terminal's ground")
+    await press("T")
+    assert.ok(t.find("Theme"), "the picker's title")
+    assert.ok(t.find("• nightingale"), "the theme it opened with is marked")
+    await press("j")
+    // loadTheme is async: wait for the theme, then draw
+    for (let i = 0; i < 20 && currentTheme().name === "nightingale"; i++) await new Promise((r) => setTimeout(r, 10))
+    await press()
+    assert.notEqual(currentTheme().name, "nightingale")
+    assert.ok(redraws > 0, "a loaded theme asks for a frame")
+    const after = t.cell(key.x + 1, key.y).fg
+    assert.notEqual(after, before, "the preview's tokens use the new theme's colours")
+    // a theme that paints its ground leaves no cell on the terminal's own, the picker's included
+    const bare: string[] = []
+    for (let y = 0; y < 40; y++) for (let x = 0; x < 120; x++) if (t.cell(x, y).bg === "default") bare.push(`${x},${y}`)
+    assert.deepEqual(bare.slice(0, 5), [], `${bare.length} cells show the terminal's ground`)
+    await press("escape")
+    for (let i = 0; i < 20 && currentTheme().name !== "nightingale"; i++) await new Promise((r) => setTimeout(r, 10))
+    await press()
+    assert.equal(v.ctx.view.overlay, undefined)
+    assert.equal(t.cell(key.x + 1, key.y).fg, before)
+  } finally {
+    setTheme(nightingaleTheme)
+  }
+})
+
+test("a clean project says so in the Detail pane, with the keys for what comes next", async () => {
+  const { t, press } = setup(120, 30, { ...report(), findings: [] })
+  await press()
+  matchesScreen("clean-120x30", t.screen())
+  assert.ok(t.find("✓ clean"))
+  assert.ok(t.find(" r "), "refresh's key")
+  assert.ok(t.find(" w "), "watch's key")
+})
+
+test("fallow missing names the install command", async () => {
+  const { store, t, press } = setup(120, 30, null)
+  store.dispatch({ type: "run-started", at: T0 })
+  store.dispatch({ type: "run-failed", at: T0 + 5, error: "spawn fallow ENOENT" })
+  await press()
+  assert.ok(t.find("✗ fallow not found at fallow"))
+  assert.ok(t.find("npm install -g fallow"))
+})
+
+test("the first-run hint puts the five keys that matter first in the footer", async () => {
+  const { t, press } = setup(120, 30, report(), ROOT, { start: { ...initialView(), firstRunHint: true } })
+  await press()
+  const status = t.screen().at(-1) ?? ""
+  const order = ["down", "open", "next panel", "filter", "help"].map((l) => status.indexOf(` ${l} `))
+  assert.ok(order.every((i) => i >= 0), `all five show: ${status}`)
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "in the hint's order")
+})
+
+test("a opens the action menu under the selected row, with its keys", async () => {
+  const { t, press } = setup(120, 40)
+  const row = t.find("▌1")
+  assert.ok(row)
+  await press("a")
+  const suppress = t.find("suppress")
+  assert.ok(suppress, "the menu lists suppress")
+  assert.ok(suppress.y > row.y && suppress.y <= row.y + 3, `the menu sits under the row (row ${row.y}, menu ${suppress.y})`)
+  assert.equal(t.cell(row.x + 4, row.y + 1).text, "╭", "its top edge is right under the row")
+  await press("escape")
+  assert.ok(!t.find("╭─────") || t.cell(row.x + 4, row.y + 1).text !== "╭", "esc closes it")
+})
+
+test("chips with 4-digit counts keep a space before the border", async () => {
+  const base = report()
+  const many = base.findings.flatMap((f) => Array.from({ length: 1200 }, (_, i) => ({ ...f, id: `${f.id}-${i}` })))
+  // Health stacked alone over the detail: its chips overflow at some widths between 40 and 99
+  const touching: string[] = []
+  for (let w = 40; w < 100; w++) {
+    const { t, press } = setup(w, 24, { ...base, findings: many })
+    await press("3")
+    touching.push(...t.screen().filter((l) => l.includes("…│")).map((l) => `${w}: ${l}`))
+  }
+  assert.deepEqual(touching, [])
+})
+
+test("narrow paths keep the file name: the directory goes first, then the stem's middle", () => {
+  assert.equal(truncatePath("src/uses-unicode.ts", 16), "…uses-unicode.ts")
+  assert.equal(truncatePath("src/ユーティリティ.ts", 14), "ユーティリ….ts")
+  assert.equal(truncatePath("src/a/b/ProjectGrid.tsx", 18), "…/ProjectGrid.tsx")
+})
+
+test("compare matches lines by content, so copies at another indentation line up", () => {
+  const a = ["function f() {", "  const x = 1", "  return x", "}"]
+  const b = ["    function f() {", "      const x = 1", "      log(x)", "      return x", "    }"]
+  const rows = alignedRows(a, b, 1, 10)
+  assert.deepEqual(rows.map((r) => r.kind), ["same", "same", "right", "same", "same"])
+  assert.equal(rows[0]?.right?.text, "    function f() {", "each side keeps its own text")
+  assert.equal(rows[2]?.right?.line, 12)
+})
+
+test("an empty list on a degraded run does not claim success", async () => {
+  const diagnostics = [{ code: "source-parse-degraded", message: "src/b.ts did not parse", path: "src/b.ts", degradesAnalysis: true }]
+  const { t, press } = setup(120, 30, { ...report(), findings: [], diagnostics })
+  await press()
+  assert.ok(t.find("no findings · analysis incomplete"))
+  assert.ok(!t.find("✓ no findings"))
 })

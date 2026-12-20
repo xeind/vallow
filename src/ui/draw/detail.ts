@@ -3,8 +3,9 @@
 import { basename } from "node:path"
 import { type Frame, type Rect, text, widthOf, wrap } from "tui"
 import type { Session } from "../../core/types.ts"
+import type { FirstScreen } from "../flows/first_minute.ts"
 import { comparedCopies, selectedRow, type ViewState } from "../state.ts"
-import { areaColor, identity, ink, markColor, mix, palette, type Role } from "../theme/roles.ts"
+import { areaColor, identity, ink, markColor, mix, onColor, palette, type Role } from "../theme/roles.ts"
 import { ancestryOf } from "./ancestry.ts"
 import { drawPreview } from "./code.ts"
 import { drawCompare } from "./compare.ts"
@@ -62,6 +63,39 @@ export interface DetailContext {
   scrolling?: boolean
   /** False when the notes column shows the thread instead. */
   thread?: boolean
+  /** What to say instead of an empty list (ux's firstScreen), with the user's keys for its next steps. */
+  first?: { screen: FirstScreen; next: { keys: string; label: string }[] }
+}
+
+const FIRST_ROLE: Record<FirstScreen["kind"], Role> = { clean: "good", "fallow-missing": "bad", failed: "bad", "no-project": "warn" }
+
+/** The first-screen state: its title, what happened, and the keys for the next step. Returns the next free row. */
+function drawFirst(frame: Frame, box: Rect, first: NonNullable<DetailContext["first"]>): number {
+  const end = box.y + box.rows
+  const { screen, next } = first
+  let y = box.y
+  const mark = screen.kind === "clean" ? "✓" : screen.kind === "no-project" ? "!" : "✗"
+  text(frame, box.x, y++, fit(`${mark} ${screen.title}`, box.columns), ink(frame, { fg: FIRST_ROLE[screen.kind], bold: true }), box)
+  y++
+  for (const para of screen.lines) {
+    for (const line of wrap(para, Math.max(8, box.columns))) {
+      if (y >= end) return y
+      text(frame, box.x, y++, line, ink(frame, { fg: "text" }), box)
+    }
+  }
+  if (next.length === 0 || y + 1 >= end) return y
+  y++
+  let x = box.x
+  for (const n of next) {
+    const w = widthOf(n.keys) + 2 + widthOf(n.label) + 3
+    if (x > box.x && x + w > box.x + box.columns) {
+      x = box.x
+      if (++y >= end) return y
+    }
+    x = text(frame, x, y, ` ${n.keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), box)
+    x = text(frame, x, y, ` ${n.label}   `, ink(frame, { fg: "dim" }), box)
+  }
+  return y + 1
 }
 
 const isPath = (v: string): boolean => v.includes("/") && !v.includes(" ")
@@ -112,10 +146,11 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   const end = box.y + box.rows
   const warnings = (c.session.result?.diagnostics ?? []).filter((d) => d.degradesAnalysis)
   if (!row || !at) {
-    const msg = c.session.result ? "nothing selected" : ""
-    text(frame, box.x, box.y, msg, ink(frame, { fg: "dim" }), box)
+    let y = box.y
+    if (c.first) y = drawFirst(frame, box, c.first)
+    else text(frame, box.x, y++, c.session.result ? "nothing selected" : "", ink(frame, { fg: "dim" }), box)
     // with nothing to show, fallow's warnings say why the list may be short
-    let y = box.y + 2
+    y++
     for (const d of warnings) {
       if (y >= end) break
       text(frame, box.x, y++, `⚠ ${d.path ?? "."} · ${human(d.code)}`, ink(frame, { fg: "warn", bold: true }), box)
@@ -135,7 +170,7 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   const markW = mark ? widthOf(mark.label ?? mark.tone) + 3 : 0
   const hx = text(frame, box.x, y, ` ${fit(s.title, box.columns - 2 - markW)} `, ink(frame, { fg: "text", bg: mix(palette.surface, area, 0.28), bold: true }), box)
   if (mark)
-    text(frame, hx + 1, y, ` ${mark.label ?? mark.tone} `, ink(frame, { fg: palette.surface as `#${string}`, bg: markColor(mark.tone), bold: true }), box)
+    text(frame, hx + 1, y, ` ${mark.label ?? mark.tone} `, ink(frame, { fg: onColor(markColor(mark.tone)), bg: markColor(mark.tone), bold: true }), box)
   // one line on fallow's warnings: this finding's file may not have been read
   // a pane too short for it leaves the warning to the header
   if (warnings.length > 0 && box.rows >= 4 && y + 1 < end) {

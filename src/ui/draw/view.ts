@@ -4,15 +4,15 @@
 import { center, type Frame, type Rect, split, text } from "tui"
 import type { Panel, Session } from "../../core/types.ts"
 import { type HelpEntry, type Mode, modeOf } from "../commands.ts"
-import type { FixedMotion } from "../motion/fixed.ts"
-import type { Flash } from "../motion/flash.ts"
+import type { Motion } from "../motion/motion.ts"
 import { PANELS, type Toast, type ViewState } from "../state.ts"
-import { ink } from "../theme/roles.ts"
+import { ink, paintGround } from "../theme/roles.ts"
 import { drawHeader, drawHelp, drawStatus } from "./chrome.ts"
+import { drawChooser, drawMenu } from "./chooser.ts"
 import { rememberDelegated } from "./delegation.ts"
-import { drawDetail } from "./detail.ts"
+import { type DetailContext, drawDetail } from "./detail.ts"
 import { drawNotes } from "./notes.ts"
-import { drawAreaPanel } from "./list.ts"
+import { drawAreaPanel, selectedRowRect } from "./list.ts"
 
 // a mode without its own word shows its name, so a new mode still says where keys go
 const MODE_BADGE: Partial<Record<Mode, string>> = { normal: "", menu: "actions", help: "keys", palette: "commands" }
@@ -32,9 +32,8 @@ export function liveToast(toasts: readonly Toast[], now: number): Toast | undefi
 export interface ViewContext {
   help: HelpEntry[]
   footer: HelpEntry[]
-  fixed: FixedMotion
-  /** The highlight on a row the selection jumped to. */
-  flash: Flash
+  /** Every animation; view() calls its begin() first. */
+  motion: Motion
   /** Wall clock in ms. */
   now: number
   redraw: () => void
@@ -42,6 +41,22 @@ export interface ViewContext {
   scrolling?: { preview: boolean; panels: Partial<Record<Panel, boolean>> }
   /** The panels' width after the user dragged the divider; the bucket's default when undefined. */
   listColumns?: number
+  /** The first-run hint's keys; they lead the footer while set. */
+  hint?: HelpEntry[]
+  /** The : palette's matches, best first, while it is open. */
+  palette?: HelpEntry[]
+  /** The a menu's commands, while it is open. */
+  menu?: HelpEntry[]
+  /** The T picker's themes in order, with each one's kind, while it is open. */
+  themes?: { name: string; kind?: string }[]
+  /** The empty or error state to show in the Detail pane (ux's firstScreen). */
+  first?: DetailContext["first"]
+}
+
+/** The hint's keys first, then the footer's, each command once. */
+function withHint(hint: readonly HelpEntry[], footer: readonly HelpEntry[]): HelpEntry[] {
+  const ids = new Set(hint.map((h) => h.id))
+  return [...hint, ...footer.filter((f) => !ids.has(f.id))]
 }
 
 /** Width buckets: under 100 columns one panel sits over the detail; from 160 a notes column joins. */
@@ -120,6 +135,8 @@ export function listRows(screen: Rect, panel: Panel, listColumns?: number): numb
 }
 
 export function view(frame: Frame, session: Session, v: ViewState, c: ViewContext): void {
+  c.motion.begin(frame, session, v)
+  paintGround(frame)
   const l = layout(frame.rect, c.listColumns)
   if (!l) {
     const msg = `terminal too small: need ${MIN_COLUMNS}×${MIN_ROWS}`
@@ -127,16 +144,46 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
     text(frame, r.x, r.y, msg, ink(frame, { fg: "dim" }), frame.rect)
     return
   }
-  drawHeader(frame, l.header, { session, fixed: c.fixed, now: c.now, watching: v.watching })
-  const flash = c.flash.at(frame)
+  drawHeader(frame, l.header, { session, motion: c.motion, now: c.now, watching: v.watching, introducedOnly: v.introducedOnly })
+  const flash = c.motion.flash.at(frame)
   rememberDelegated(session)
   const stacked = l.bucket === "narrow"
   for (const p of PANELS) {
     if (stacked && p !== v.panel) continue
-    drawAreaPanel(frame, l.panels[p], p, { session, view: v, flash, now: c.now, tabs: stacked, scrolling: c.scrolling?.panels[p] ?? false })
+    drawAreaPanel(frame, l.panels[p], p, { session, view: v, flash, now: c.now, tabs: stacked, scrolling: c.scrolling?.panels[p] ?? false, motion: c.motion })
   }
-  drawDetail(frame, l.detail, { session, view: v, redraw: c.redraw, now: c.now, scrolling: c.scrolling?.preview ?? false, thread: !l.notes })
+  drawDetail(frame, l.detail, {
+    session,
+    view: v,
+    redraw: c.redraw,
+    now: c.now,
+    scrolling: c.scrolling?.preview ?? false,
+    thread: !l.notes,
+    ...(c.first ? { first: c.first } : {}),
+  })
   if (l.notes) drawNotes(frame, l.notes, { session, view: v, now: c.now })
-  drawStatus(frame, l.status, { session, hints: c.footer, toast: liveToast(v.toasts, c.now), mode: v.keyPrefix ? `${v.keyPrefix}…` : badgeOf(modeOf(v)) })
-  if (v.overlay === "help") drawHelp(frame, c.help, v.helpScroll)
+  const mode = modeOf(v)
+  const hints = c.hint && mode === "normal" ? withHint(c.hint, c.footer) : c.footer
+  drawStatus(frame, l.status, { session, hints, toast: liveToast(v.toasts, c.now), mode: v.keyPrefix ? `${v.keyPrefix}…` : badgeOf(mode) })
+  const enter = c.motion.overlay.at(frame)
+  if (v.overlay === "help") drawHelp(frame, c.help, v.helpScroll, enter)
+  if (v.overlay === "menu") {
+    const row = selectedRowRect(l.panels[v.panel], session, v, v.panel)
+    if (row) drawMenu(frame, row, c.menu ?? [], enter)
+  }
+  if (v.overlay === "palette")
+    drawChooser(frame, {
+      title: "Commands",
+      query: v.palette.query,
+      rows: (c.palette ?? []).map((e) => ({ label: e.label, note: e.keys.join(" ") })),
+      index: v.palette.index,
+      empty: "no command matches",
+    }, enter)
+  if (v.overlay === "themes")
+    drawChooser(frame, {
+      title: "Theme",
+      rows: (c.themes ?? []).map((t) => ({ label: t.name, marked: t.name === v.themePicker.opened, ...(t.kind ? { note: t.kind } : {}) })),
+      index: v.themePicker.index,
+      empty: "no themes",
+    }, enter)
 }

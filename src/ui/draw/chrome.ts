@@ -4,7 +4,8 @@ import { center, type Frame, type Rect, text, truncate, widthOf } from "tui"
 import { fixedIds } from "../../core/session.ts"
 import type { Session } from "../../core/types.ts"
 import { ink, mix, palette } from "../theme/roles.ts"
-import { type FixedMotion, fixedAt } from "../motion/fixed.ts"
+import { fixedAt } from "../motion/fixed.ts"
+import type { Motion } from "../motion/motion.ts"
 import { waveCells } from "../motion/wave.ts"
 import { fit } from "./list.ts"
 import { count } from "./model.ts"
@@ -23,10 +24,12 @@ const seconds = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `$
 
 export interface HeaderContext {
   session: Session
-  fixed: FixedMotion
+  motion: Motion
   /** Wall clock in ms, for the elapsed time of a run. */
   now: number
   watching: boolean
+  /** In a branch review, whether the lists hold only what the branch introduced (i toggles). */
+  introducedOnly: boolean
 }
 
 /** One row: the project on the left, the run on the right. */
@@ -41,7 +44,8 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
   const run = s.run
   if (run.state === "running") {
     const elapsed = Math.max(0, c.now - run.startedAt)
-    for (const cell of waveCells(frame.time / 1000, WAVE_CELLS))
+    // motion's loop also brings the next frame, so the elapsed time moves with the wave
+    for (const cell of waveCells(c.motion.loop(frame), WAVE_CELLS))
       pieces.push({ text: cell.glyph, style: ink(frame, { fg: mix(palette.faint, palette.accent, 0.25 + 0.75 * cell.level) }) })
     pieces.push({ text: ` running fallow ${seconds(elapsed)}`, style: ink(frame, { fg: "dim" }) })
   } else if (run.state === "failed") {
@@ -50,13 +54,15 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
   const audit = s.result?.audit
   if (audit) {
     // a branch review: what the branch did against its base, coloured by fallow's verdict
-    if (run.state === "running") pieces.push({ text: "   ", style: 0 })
+    if (run.state === "running") pieces.push({ text: "   ", style: ink(frame, {}) })
     const [mark, role] = audit.verdict === "fail" ? ["✗", "bad" as const] : audit.verdict === "warn" ? ["!", "warn" as const] : ["✓", "good" as const]
     const n = audit.introduced.length
     pieces.push({ text: `vs ${audit.base || "merge base"} · `, style: ink(frame, { fg: "dim" }), drop: 1 })
     pieces.push({ text: `${mark} ${audit.verdict}`, style: ink(frame, { fg: role, bold: true }) })
     pieces.push({ text: " · ", style: ink(frame, { fg: "dim" }) })
     pieces.push({ text: `${count(n)} introduced`, style: ink(frame, { fg: n > 0 ? role : "dim", bold: n > 0 }) })
+    // what the lists hold: i switches between the branch's findings and every finding
+    pieces.push({ text: c.introducedOnly ? " · listing introduced" : " · listing all", style: ink(frame, { fg: c.introducedOnly ? "dim" : "warn" }), drop: 1 })
     pieces.push({ text: ` · ${audit.changedFiles} file${audit.changedFiles === 1 ? "" : "s"}`, style: ink(frame, { fg: "dim" }), drop: 2 })
   } else if (run.state === "done" && s.result) {
     const n = s.result.findings.length
@@ -71,11 +77,11 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
   }
 
   const fixed = fixedIds(s).length
-  const f = fixedAt(c.fixed, frame, fixed)
+  const f = fixedAt(c.motion.fixed, frame, fixed)
   if (f.shown > 0 || f.glow > 0.01) {
     const fg = mix(palette.good, palette.onSelection, f.glow * 0.8)
     const bg = mix(palette.surface, palette.good, 0.18 + 0.3 * f.glow)
-    pieces.push({ text: "   ", style: 0 })
+    pieces.push({ text: "   ", style: ink(frame, {}) })
     pieces.push({ text: ` ▲ ${f.shown} fixed `, style: ink(frame, { fg, bg, bold: true }) })
   }
   if (s.result?.engineVersion) pieces.push({ text: `   fallow ${s.result.engineVersion}`, style: ink(frame, { fg: "faint" }), drop: 3 })
@@ -193,15 +199,32 @@ export function planHelp(screen: Rect, entries: HelpEntry[]): HelpPlan {
   return { rect: center(screen, w, h), columns: plan, keyW, colW, visible, maxScroll: Math.max(0, tall - visible) }
 }
 
+/** How an overlay comes in: rows below its place, and how much of its colour shows (motion's overlay). */
+export interface Entrance {
+  offset: number
+  level: number
+}
+
+/** An overlay's border colour as it comes in: the accent, toward the ground until it settles. */
+export function overlayBorder(e: Entrance | undefined): `#${string}` {
+  return e ? mix(palette.accent, palette.background, 0.4 * (1 - e.level)) : (palette.accent as `#${string}`)
+}
+
+/** `r` moved down by the entrance's offset, kept on screen. */
+export function entering(screen: Rect, r: Rect, e: Entrance | undefined): Rect {
+  const y = Math.min(r.y + Math.round(e?.offset ?? 0), screen.y + screen.rows - r.rows)
+  return { ...r, y: Math.max(r.y, y) }
+}
+
 /** The help overlay, built from the command table, grouped; it scrolls by `scroll` rows when it does not fit. */
-export function drawHelp(frame: Frame, entries: HelpEntry[], scroll = 0): void {
+export function drawHelp(frame: Frame, entries: HelpEntry[], scroll = 0, enter?: Entrance): void {
   const p = planHelp(frame.rect, entries)
-  const r = p.rect
+  const r = entering(frame.rect, p.rect, enter)
   const top = Math.max(0, Math.min(scroll, p.maxScroll))
-  for (let y = r.y; y < r.y + r.rows; y++) text(frame, r.x, y, " ".repeat(r.columns), 0, r)
+  for (let y = r.y; y < r.y + r.rows; y++) text(frame, r.x, y, " ".repeat(r.columns), ink(frame, {}), r)
   const more = p.maxScroll > 0 ? `${top < p.maxScroll ? "j ↓ more" : "k ↑ back"} · ` : ""
   const inner = drawPanel(frame, r, {
-    border: palette.accent as `#${string}`,
+    border: overlayBorder(enter),
     title: [{ text: "Keys", style: ink(frame, { fg: "accent", bold: true }) }],
     footer: [{ text: `${more}esc close`, style: ink(frame, { fg: "dim" }) }],
   })

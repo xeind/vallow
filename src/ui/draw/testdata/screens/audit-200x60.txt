@@ -1,4 +1,4 @@
- ◆ vallow  src/ui/draw/testdata/health                                                               vs b9ebb20~1 · ✗ fail · 7 introduced · 49 files   ⚠ 1 warning: analysis incomplete   fallow 3.33.1
+ ◆ vallow  src/ui/draw/testdata/health                                          vs b9ebb20~1 · ✗ fail · 7 introduced · listing introduced · 49 files   ⚠ 1 warning: analysis incomplete   fallow 3.33.1
 ╭─ 1 Dead Code  2 ─────────────────────────────────────────────────────────────╮╭─ src/b.ts:7 ─────────────────────────────────────────────────────────────────╮╭─ Notes  0 ───────────────────────────╮
 │  unused exports 1  circular dependencies 1                                   ││  useA                                                                        ││ No notes yet. An agent adds them     │
 │▌1+  useA                                                            src/b.ts ││  ⚠ analysis incomplete: node_modules · node modules missing                  ││ with `vallow session note add`; ]n   │
