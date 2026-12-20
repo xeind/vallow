@@ -91,7 +91,7 @@ vallow session rerun
 
 `vallow skill show` prints the full instructions for an agent. Point your
 agent at it, or install `skills/vallow-review/SKILL.md`, which says the
-same. Agent notes start hidden; press `n` to show them.
+same. Agent notes show beside the finding; `n` hides or shows them.
 
 Press `p` on a finding to hand it to pi: pi opens in a split beside
 vallow with the finding and these commands. When pi re-runs fallow, the

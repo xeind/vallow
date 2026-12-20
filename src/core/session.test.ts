@@ -144,6 +144,23 @@ test("threads: a reply resolves its root; open user threads leave the list when 
   assert.equal(reduce(s, { type: "note-resolved", noteId: "nope", at: "t" }), s)
 })
 
+test("removing a note removes its replies, and a degraded run keeps marks", () => {
+  const note = (id: string, replyTo?: string) => ({ id, author: "user" as const, findingId: "f", body: id, createdAt: "t", ...(replyTo ? { replyTo } : {}) })
+  let s = createSession("/p", "fallow")
+  for (const n of [note("r"), note("c1", "r"), note("c2", "c1"), note("other")]) s = reduce(s, { type: "note-added", note: n })
+  s = reduce(s, { type: "note-removed", noteId: "r" })
+  assert.deepEqual(s.notes.map((n) => n.id), ["other"])
+
+  const a = unused("a", 1).id
+  s = reduce(s, { type: "run-finished", at: 1, result: result(unused("a", 1)) })
+  s = reduce(s, { type: "mark-added", mark: { id: "m1", findingId: a, tone: "info", createdAt: "t" } })
+  const broken = { code: "source-parse-degraded", message: "x", degradesAnalysis: true }
+  s = reduce(s, { type: "run-finished", at: 2, result: { ...result(), diagnostics: [broken] } })
+  assert.equal(s.marks.length, 1)
+  s = reduce(s, { type: "run-finished", at: 3, result: result() })
+  assert.equal(s.marks.length, 0)
+})
+
 test("notes are added and removed by id", () => {
   const note = { id: "n1", author: "agent" as const, findingId: "f", body: "dead since v2", createdAt: "2026-12-20" }
   let s = reduce(createSession("/p", "fallow"), { type: "note-added", note })

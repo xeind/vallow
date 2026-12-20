@@ -38,7 +38,7 @@ export function reduce(s: Session, a: SessionAction): Session {
       const live = new Set(ids)
       return {
         ...s,
-        marks: s.marks.filter((m) => live.has(m.findingId)),
+        marks: isDegraded(a.result) ? s.marks : s.marks.filter((m) => live.has(m.findingId)),
         run: { state: "done", finishedAt: a.at, durationMs: a.at - startedAt },
         result: a.result,
         baseline: s.baseline ?? (isDegraded(a.result) ? undefined : ids),
@@ -66,8 +66,20 @@ export function reduce(s: Session, a: SessionAction): Session {
         }),
       }
     }
-    case "note-removed":
-      return { ...s, notes: s.notes.filter((n) => n.id !== a.noteId) }
+    case "note-removed": {
+      // Removing a note removes its replies too, so no reply points at nothing.
+      const gone = new Set([a.noteId])
+      for (let grew = true; grew; ) {
+        grew = false
+        for (const n of s.notes) {
+          if (n.replyTo !== undefined && gone.has(n.replyTo) && !gone.has(n.id)) {
+            gone.add(n.id)
+            grew = true
+          }
+        }
+      }
+      return { ...s, notes: s.notes.filter((n) => !gone.has(n.id)) }
+    }
     case "mark-added":
       return { ...s, marks: [...s.marks.filter((m) => m.id !== a.mark.id), a.mark] }
     case "suppressed":
