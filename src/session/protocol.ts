@@ -11,12 +11,13 @@ export type SessionRequest =
   /** introduced: only what the branch added, in an audit run. */
   | { op: "findings"; introduced?: true }
   | { op: "navigate"; findingId: string }
-  | { op: "note-add"; findingId: string; body: string }
+  /** agentName: which agent writes it ("agy", "pi"…), shown to the user. */
+  | { op: "note-add"; findingId: string; body: string; agentName?: string }
   /** author and open filter the list; open keeps notes whose thread is not resolved. */
   | { op: "note-list"; author?: "user" | "agent"; open?: true }
   | { op: "note-rm"; noteId: string }
   /** An agent's answer in the thread of noteId. */
-  | { op: "note-reply"; noteId: string; body: string }
+  | { op: "note-reply"; noteId: string; body: string; agentName?: string }
   | { op: "note-resolve"; noteId: string }
   | { op: "note-reopen"; noteId: string }
   /** delegation: the run settles that delegation (the agent's own re-run). */
@@ -70,7 +71,8 @@ export function parseRequest(line: string): SessionRequest | string {
       const body = nonEmpty(o, "body")
       if (!noteId) return "note-reply needs noteId"
       if (!body) return "note-reply needs a non-empty body"
-      return { op: "note-reply", noteId, body }
+      const agentName = nonEmpty(o, "agentName")
+      return agentName ? { op: "note-reply", noteId, body, agentName } : { op: "note-reply", noteId, body }
     }
     case "note-resolve":
     case "note-reopen": {
@@ -100,7 +102,8 @@ export function parseRequest(line: string): SessionRequest | string {
       const body = nonEmpty(o, "body")
       if (!findingId) return "note-add needs findingId"
       if (!body) return "note-add needs a non-empty body"
-      return { op: "note-add", findingId, body }
+      const agentName = nonEmpty(o, "agentName")
+      return agentName ? { op: "note-add", findingId, body, agentName } : { op: "note-add", findingId, body }
     }
     case "mark-add": {
       const findingId = nonEmpty(o, "findingId")

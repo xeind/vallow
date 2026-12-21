@@ -234,14 +234,17 @@ function createHandler(id: string, opts: ServerOptions): Handler {
           body: req.body,
           createdAt: new Date().toISOString(),
         }
+        if (req.agentName !== undefined) note.agentName = req.agentName
         store.dispatch({ type: "note-added", note })
         return { ok: true, data: note, text: `added ${note.id} on ${f.id} ${where(f)}` }
       }
       case "note-list": {
-        const shown = s.notes.filter(
-          (n) => (!req.author || n.author === req.author) && (!req.open || threadRoot(s.notes, n.id)?.resolvedAt === undefined),
-        )
-        return { ok: true, data: shown, text: formatNotes(s, shown) }
+        // One entry per thread: its root, filtered, with the replies nested,
+        // so an agent answers each thread once.
+        const threads = s.notes
+          .filter((n) => n.replyTo === undefined && (!req.author || n.author === req.author) && (!req.open || n.resolvedAt === undefined))
+          .map((root) => ({ ...root, replies: s.notes.filter((n) => n.id !== root.id && threadRoot(s.notes, n.id)?.id === root.id) }))
+        return { ok: true, data: threads, text: formatThreads(s, threads) }
       }
       case "note-reply": {
         const root = threadRoot(s.notes, req.noteId)
@@ -255,6 +258,7 @@ function createHandler(id: string, opts: ServerOptions): Handler {
           createdAt: new Date().toISOString(),
           replyTo: root.id,
         }
+        if (req.agentName !== undefined) note.agentName = req.agentName
         store.dispatch({ type: "note-added", note })
         return { ok: true, data: note, text: `replied ${note.id} in the thread of ${root.id}` }
       }
@@ -430,17 +434,16 @@ function formatFindings(s: Session, findings: Finding[]): string {
   return [...head, ...rows].join("\n")
 }
 
-function formatNotes(s: Session, notes: Note[]): string {
-  if (notes.length === 0) return "no notes"
-  return notes
-    .map((n) => {
-      let head: string
-      if (n.replyTo !== undefined) head = `${n.id}  ${n.author}  reply to ${n.replyTo}`
-      else {
-        const f = s.result?.findings.find((x) => x.id === n.findingId)
-        head = `${n.id}  ${n.author}  ${n.findingId}${f ? ` ${where(f)}` : ""}  ${n.resolvedAt === undefined ? "open" : "resolved"}`
-      }
-      return [head, ...n.body.split("\n").map((l) => `  ${l}`)].join("\n")
+const writer = (n: Note): string => n.agentName ?? n.author
+
+function formatThreads(s: Session, threads: Array<Note & { replies: Note[] }>): string {
+  if (threads.length === 0) return "no notes"
+  return threads
+    .map((t) => {
+      const f = s.result?.findings.find((x) => x.id === t.findingId)
+      const head = `${t.id}  ${writer(t)}  ${t.findingId}${f ? ` ${where(f)}` : ""}  ${t.resolvedAt === undefined ? "open" : "resolved"}`
+      const replies = t.replies.flatMap((r) => [`  ↳ ${r.id}  ${writer(r)}`, ...r.body.split("\n").map((l) => `      ${l}`)])
+      return [head, ...t.body.split("\n").map((l) => `    ${l}`), ...replies].join("\n")
     })
     .join("\n")
 }

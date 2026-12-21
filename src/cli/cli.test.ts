@@ -295,7 +295,7 @@ test("note list --author user --open shows the comments an agent should answer",
   assert.equal(open.code, 0, open.err)
   assert.deepEqual(JSON.parse(open.out).map((n: { id: string }) => n.id), ["user-1"])
   const text = await cli("session", "note", "list", "--author", "user")
-  assert.equal(text.out, "user-1  user  aaaa0001 src/a.ts:3 unusedA  open\n  is this used by the CLI?\n  I think so\nuser-2  user  bbbb0002 src/b.ts:3 unusedB  resolved\n  old\n")
+  assert.equal(text.out, "user-1  user  aaaa0001 src/a.ts:3 unusedA  open\n    is this used by the CLI?\n    I think so\nuser-2  user  bbbb0002 src/b.ts:3 unusedB  resolved\n    old\n")
   const get = await cli("session", "get", "--json")
   assert.equal(JSON.parse(get.out).openComments, 1)
   assert.equal((await cli("session", "note", "list", "--author", "bot")).code, 2)
@@ -332,4 +332,52 @@ test("note reply answers in the thread, and resolve and reopen act on its root",
   assert.match(unknown.err, /no note user-9/)
   assert.equal((await cli("session", "note", "reply", "user-1")).code, 2)
   assert.equal((await cli("session", "note", "resolve")).code, 2)
+})
+
+test("note list gives one entry per thread, with the replies nested under the root", async () => {
+  userComments()
+  store.dispatch({ type: "note-reopened", noteId: "user-2" })
+  // the user answers in their own thread; review-3 D6 saw this listed as a second comment
+  store.dispatch({ type: "note-added", note: { id: "user-3", author: "user", findingId: "bbbb0002", body: "still?", createdAt: "", replyTo: "user-2" } })
+  await cli("session", "note", "reply", "user-2", "--body", "yes", "--agent", "agy")
+  const open = await cli("session", "note", "list", "--author", "user", "--open", "--json")
+  const threads = JSON.parse(open.out) as Array<{ id: string; replies: Array<{ id: string; agentName?: string }> }>
+  assert.deepEqual(
+    threads.map((t) => [t.id, t.replies.map((r) => r.id)]),
+    [
+      ["user-1", []],
+      ["user-2", ["user-3", "agent-1"]],
+    ],
+  )
+  const text = await cli("session", "note", "list", "--open")
+  assert.match(text.out, /^user-2 {2}user {2}bbbb0002 src\/b\.ts:3 unusedB {2}open\n {4}old\n {2}↳ user-3 {2}user\n {6}still\?\n {2}↳ agent-1 {2}agy\n {6}yes$/m)
+})
+
+test("note add and reply carry the agent's name; --agent elsewhere is a usage error", async () => {
+  const add = await cli("session", "note", "add", "--finding", "aaaa0001", "--body", "hi", "--agent", "agy", "--json")
+  assert.equal(JSON.parse(add.out).agentName, "agy")
+  // no --agent and no Rex pane: the note says only "agent"
+  await cli("session", "note", "reply", "agent-1", "--body", "more")
+  assert.deepEqual(
+    store.get().notes.map((n) => [n.id, n.agentName]),
+    [
+      ["agent-1", "agy"],
+      ["agent-2", undefined],
+    ],
+  )
+  assert.equal((await cli("session", "get", "--agent", "agy")).code, 2)
+})
+
+test("--help prints the usage of the command it follows, exit 0", async () => {
+  const note = await cli("session", "note", "reply", "--help")
+  assert.equal(note.code, 0)
+  assert.equal(note.out, "Usage:\n  vallow session note reply [<session-id> | --repo <path>] <note-id> --body <text> [--agent <name>] [--json]\n")
+  const notes = await cli("session", "note", "-h")
+  assert.equal(notes.out.split("\n").filter((l) => l.startsWith("  vallow session note ")).length, 6)
+  const all = await cli("session", "--help")
+  assert.equal(all.code, 0)
+  assert.match(all.out, /vallow skill show/)
+  assert.match(all.out, /chosen for you/)
+  assert.equal((await cli("skill", "--help")).out, all.out)
+  assert.equal(all.err, "")
 })

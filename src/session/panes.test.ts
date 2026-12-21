@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { createStore } from "../core/store.ts"
 import type { Engine } from "../core/types.ts"
-import { agentOf, commentsPrompt, inputDraft, statusOf } from "./panes.ts"
+import { agentOf, callerAgent, commentsPrompt, inputDraft, statusOf } from "./panes.ts"
 import { startSessionServer } from "./server.ts"
 
 /** `rex block call process` replies, measured 2026-12-21 (pi, agy) and inferred (claude). */
@@ -65,9 +65,15 @@ if (argv[0] === "capture") process.stdout.write(${JSON.stringify(SCREENS)}[b] ??
   const rex = join(bin, "rex")
   writeFileSync(rex, script)
   chmodSync(rex, 0o755)
-  const before = process.env.PATH
-  process.env.PATH = `${bin}:${before ?? ""}`
-  t.after(() => (process.env.PATH = before))
+  // runCommand prefers $REX_BIN_DIR/rex, then PATH: point both at the fake.
+  const before = { PATH: process.env.PATH, REX_BIN_DIR: process.env.REX_BIN_DIR }
+  process.env.PATH = `${bin}:${before.PATH ?? ""}`
+  process.env.REX_BIN_DIR = bin
+  t.after(() => {
+    process.env.PATH = before.PATH
+    if (before.REX_BIN_DIR === undefined) delete process.env.REX_BIN_DIR
+    else process.env.REX_BIN_DIR = before.REX_BIN_DIR
+  })
   return { log: () => readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) }
 }
 
@@ -155,4 +161,12 @@ test("the prompt counts comments and names every step", () => {
       'answer each in its thread with `node /v/main.ts session note reply s1 <note-id> --body "<answer>"`, ' +
       "resolve the ones you fixed with `node /v/main.ts session note resolve s1 <note-id>`, then run `node /v/main.ts session rerun s1`.",
   )
+})
+
+test("callerAgent names the agent whose pane runs the CLI", async (t) => {
+  fakeRex(t)
+  assert.equal(await callerAgent({ REX_BLOCK: "block:pi" }), "pi")
+  assert.equal(await callerAgent({ REX_BLOCK: "block:shell" }), undefined)
+  assert.equal(await callerAgent({ REX_BLOCK: "block:gone" }), undefined)
+  assert.equal(await callerAgent({}), undefined)
 })
