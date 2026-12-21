@@ -9,6 +9,11 @@ import { lastSeen } from "./delegation.ts"
 import { ago } from "./detail.ts"
 import { cloneNames, show } from "./model.ts"
 
+/** Who wrote a note: "◆ agy" for a named agent, "◆ agent" without a name, "✎ you". */
+export function authorOf(n: Note): string {
+  return n.author === "agent" ? `◆ ${n.agentName ?? "agent"}` : "✎ you"
+}
+
 export interface ThreadOptions {
   /** Notes in thread order (threadNotes). */
   notes: readonly Note[]
@@ -64,7 +69,7 @@ export function drawThread(frame: Frame, box: Rect, y: number, end: number, o: T
     let x = x0
     if (b.reply) x = text(frame, x, y, "↳ ", ink(frame, { fg: "faint" }), box)
     else if (b.resolved) x = text(frame, x, y, "✓ ", ink(frame, { fg: "good" }), box)
-    x = text(frame, x, y, agent ? "◆ agent" : "✎ you", ink(frame, { fg: role, bold: on || !b.resolved }), box)
+    x = text(frame, x, y, authorOf(b.note), ink(frame, { fg: role, bold: on || !b.resolved }), box)
     const when = `  ${ago(b.note.createdAt, o.now)}${!b.reply && b.resolved ? " · resolved" : ""}`
     if (x + widthOf(when) <= box.x + box.columns) text(frame, x, y, when, ink(frame, { fg: "dim" }), box)
     y++

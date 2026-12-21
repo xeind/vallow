@@ -655,3 +655,15 @@ test("a fixed finding's threads stay reachable: a line in Detail, and thread mod
   assert.ok(t.find(" ✓ fixed  @astrojs/mdx"), "named as last seen")
   assert.ok(t.find("↳ ◆ agent"), "the agent's answer is there")
 })
+
+test("a reply from a named agent says its name in the thread and the toast; an unnamed one says agent", async () => {
+  const { store, t, press } = setup(200, 60)
+  store.dispatch({ type: "note-added", note: { id: "u1", author: "user", findingId: CLONE, body: "Which copy stays?", createdAt: ago(8) } })
+  store.dispatch({ type: "note-added", note: { id: "g1", author: "agent", agentName: "agy", findingId: CLONE, body: "HeroSection's.", createdAt: ago(1), replyTo: "u1" } })
+  await press("2")
+  assert.ok(t.find("↳ ◆ agy"), "the thread names the agent")
+  assert.ok(t.find("agy replied on PullQuoteCard.tsx:51"), t.screen().at(-1))
+  store.dispatch({ type: "note-added", note: { id: "g2", author: "agent", findingId: CLONE, body: "Done.", createdAt: ago(0), replyTo: "u1" } })
+  await press()
+  assert.ok(t.find("↳ ◆ agent"), "no name: agent")
+})

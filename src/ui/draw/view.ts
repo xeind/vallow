@@ -14,6 +14,7 @@ import { rememberTracked } from "./delegation.ts"
 import { type DetailContext, drawDetail } from "./detail.ts"
 import { drawNotes } from "./notes.ts"
 import { drawAreaPanel, selectedRowRect } from "./list.ts"
+import { authorOf } from "./thread.ts"
 import { cloneNames, show } from "./model.ts"
 
 // a mode without its own word shows its name, so a new mode still says where keys go
@@ -208,7 +209,7 @@ function composerBox(session: Session, c: Composer): ComposerBox {
   if (to) {
     // the box may cover the note it answers: its first words stay in view
     const quote = to.body.split("\n")[0] ?? ""
-    return { title: `Reply to ${to.author === "agent" ? "◆ agent" : "✎ you"} · “${quote}”`, text: c.text }
+    return { title: `Reply to ${authorOf(to)} · “${quote}”`, text: c.text }
   }
   const f = session.result?.findings.find((x) => x.id === c.findingId)
   const name = f ? show({ finding: f, at: f.at, depth: 0 }, cloneNames(session)).title : "this finding"
