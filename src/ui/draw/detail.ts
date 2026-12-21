@@ -15,6 +15,8 @@ import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
 import { drawThread, goneName, goneSummary } from "./thread.ts"
 
 const KEY_W = 12
+/** Under this many rows Detail cannot hold stats and a thread: thread mode shows the thread alone. */
+const THREAD_FIRST_BELOW = 20
 
 function tier(v: string, warn: number, bad: number): Role {
   const n = Number.parseFloat(v)
@@ -213,6 +215,19 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
         y += 1
       }
     }
+  }
+
+  // thread mode in a short Detail (the stacked layout): the thread takes the
+  // place of the stats and the code, so the comments can be read (review-5 F1)
+  const threadMode = c.view.thread?.findingId === row.finding.id ? c.view.thread : undefined
+  if (threadMode && box.rows < THREAD_FIRST_BELOW) {
+    const notes = threadNotes(c.session, c.view, row.finding.id)
+    y += 1
+    if (y + 1 >= end || notes.length === 0) return
+    const head = y++
+    const r = drawThread(frame, box, y, end, { notes, now: c.now, selected: threadMode.index })
+    text(frame, box.x, head, `Comments ${notes.length}${r.hidden > 0 ? ` · ${r.hidden} earlier` : ""}`, ink(frame, { fg: "dim", bold: true }), box)
+    return
   }
 
   // a short panel gives one summary line instead of the table: the first stat

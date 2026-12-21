@@ -1,0 +1,16 @@
+ ◆ vallow  …/ui/draw/testdata/project  ✓ 8 findings · 41 ms
+╭─ 1 Dead Code 1 · 2 Dupes 2 · 3 Health 5 ─────────────────╮
+│  Clones 2                                                │
+│▌1   ▸ PullQuoteCard.tsx:51 ↔ HeroSe… ✎1 ◆1 ×2 · 47 lines │
+│ 2   ▸ Footer.astro:99 ↔ design.astro:131   ×2 · 24 lines │
+│                                                          │
+╰───────────────────────────────────────────────── 1 of 2 ─╯
+╭─ src/components/blog/PullQuoteCard.tsx:51 ───────────────╮
+│  PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46               │
+│ Comments 3 · 1 earlier                                   │
+│▌✎ you  30m ago                                           │
+│ │ Why do these two differ at all? Pick one.              │
+│   ↳ ◆ agent  10m ago                                     │
+│   │ HeroSection's copy adds an aria-label; I will keep   │
+╰────────────────────────────────────── PullQuoteCard.tsx ─╯
+  thread  ✎ 1 open   r  reply   R   x   esc  back

@@ -622,7 +622,7 @@ test("an agent reply toasts where it landed", async () => {
   assert.ok(t.find("agent replied on PullQuoteCard.tsx:51"), t.screen().at(-1))
 })
 
-test("80×24 thread mode on the user's own reply: x delete shows, esc gives up its label first", async () => {
+test("80×24 thread mode on the user's own reply: x delete shows, ? help makes room, esc says back", async () => {
   const start = { ...initialView(), panel: "dupes" as const, thread: { findingId: CLONE, index: 0 } }
   const { store, t, press, v } = setup(80, 24, report(), ROOT, { start })
   withThreads(store, "")
@@ -633,8 +633,8 @@ test("80×24 thread mode on the user's own reply: x delete shows, esc gives up i
   await press()
   const status = t.screen().at(-1) ?? ""
   assert.match(status, / x {2}delete /, status)
-  assert.match(status, / esc /, "esc stays, as a bare key")
-  assert.match(status, /\? {2}help/, "? keeps its label")
+  assert.match(status, / esc {2}back$/, "esc keeps the first word of its label")
+  assert.doesNotMatch(status, /\? {2}help/, "in a mode the app-wide ? goes first")
 })
 
 test("a fixed finding's threads stay reachable: a line in Detail, and thread mode shows them", async () => {
@@ -737,3 +737,23 @@ test("the : palette keeps its size while the query narrows the list", async () =
   await press("x", "x", "x")
   assert.deepEqual(box(), before, "the empty list too")
 })
+
+for (const [w, h] of [[80, 24], [60, 16], [40, 12]] as const) {
+  test(`${w}×${h} thread mode: the thread replaces stats and code, and the footer keeps r, R, x and esc`, async () => {
+    // index 1: the user's open comment, so x (delete own note) is enabled
+    const start = { ...initialView(), panel: "dupes" as const, thread: { findingId: CLONE, index: 1 } }
+    const { store, t, press } = setup(w, h, report(), ROOT, { start })
+    withThreads(store, "")
+    await press()
+    const s = t.screen().join("\n")
+    if (h > 12) {
+      matchesScreen(`thread-${w}x${h}`, t.screen())
+      assert.ok(s.includes("Why do these two"), "the user's comment")
+      assert.ok(s.includes("↳ ◆ agent"), "the agent's answer")
+      assert.ok(!s.includes("Tokens"), "no stats in thread mode")
+    }
+    const status = t.screen().at(-1) ?? ""
+    for (const key of [/ r /, / R /, / x /, / esc\b/]) assert.match(status, key)
+    if (w >= 60) assert.match(status, / esc {2}back\b/)
+  })
+}
