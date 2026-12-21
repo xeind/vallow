@@ -1,4 +1,7 @@
 import assert from "node:assert/strict"
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import type { DeadCodeFinding } from "../core/types.ts"
 import { DELEGATE_MODEL, delegationPrompt, launchAgent, openCommand, placement, splitBlockId, vallowCommand } from "./delegate.ts"
@@ -32,9 +35,26 @@ test("several findings go in one prompt", () => {
 })
 
 test("the prompt's command is node and the entry script under Node, the binary itself when native", () => {
-  assert.equal(vallowCommand("/usr/local/bin/node", ["/usr/local/bin/node", "/src/vallow/src/main.ts", "x"]), "/usr/local/bin/node /src/vallow/src/main.ts")
-  assert.equal(vallowCommand("/opt/bin/vallow", ["/opt/bin/vallow", "--root", "."]), "/opt/bin/vallow")
-  assert.equal(vallowCommand("/Users/a b/bin/vallow", ["x"]), "'/Users/a b/bin/vallow'")
+  assert.equal(vallowCommand("/usr/local/bin/node", ["/usr/local/bin/node", "/src/vallow/src/main.ts", "x"], ""), "/usr/local/bin/node /src/vallow/src/main.ts")
+  assert.equal(vallowCommand("/opt/bin/vallow", ["/opt/bin/vallow", "--root", "."], ""), "/opt/bin/vallow")
+  assert.equal(vallowCommand("/Users/a b/bin/vallow", ["x"], ""), "'/Users/a b/bin/vallow'")
+})
+
+test("the prompt says plain vallow only when the vallow on PATH is this build", () => {
+  const dir = mkdtempSync(join(tmpdir(), "vallow-path-"))
+  const main = join(dir, "main.ts")
+  writeFileSync(main, "")
+  const linked = join(dir, "bin")
+  mkdirSync(linked)
+  symlinkSync(main, join(linked, "vallow"))
+  chmodSync(main, 0o755)
+  assert.equal(vallowCommand("/usr/bin/node", ["/usr/bin/node", join(linked, "vallow")], `/nowhere:${linked}`), "vallow")
+  assert.equal(vallowCommand("/usr/bin/node", ["/usr/bin/node", main], linked), "vallow")
+  // another vallow first on PATH (Go v1) wins the lookup, so the prompt names this one in full
+  const other = join(dir, "go")
+  mkdirSync(other)
+  writeFileSync(join(other, "vallow"), "", { mode: 0o755 })
+  assert.equal(vallowCommand("/usr/bin/node", ["/usr/bin/node", main], `${other}:${linked}`), `/usr/bin/node ${main}`)
 })
 
 test("in Rex, pi opens in a split right of Vallow's pane and the new block is returned", async () => {

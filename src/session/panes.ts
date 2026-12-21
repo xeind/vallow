@@ -105,6 +105,14 @@ async function readInput(block: string, run: Runner): Promise<{ state: InputStat
   return { state: draft === "" ? "empty" : "draft", draft }
 }
 
+/** The agent whose Rex pane runs the caller: its shell inherits REX_BLOCK (measured for pi). */
+export async function callerAgent(env: NodeJS.ProcessEnv, run: Runner = runCommand): Promise<AgentName | undefined> {
+  const block = env["REX_BLOCK"]
+  if (!block) return undefined
+  const reply = await run(["rex", "block", "call", "-b", block, "process"]).catch(() => "")
+  return agentOf(parseJson(reply))?.agent
+}
+
 /** Panes in Vallow's Rex session whose foreground process is a coding agent; [] outside Rex. */
 export async function listAgentPanes(env: NodeJS.ProcessEnv = process.env, run: Runner = runCommand): Promise<AgentPane[]> {
   const self = env["REX_BLOCK"]
@@ -116,13 +124,15 @@ export async function listAgentPanes(env: NodeJS.ProcessEnv = process.env, run: 
       if (!isObject(b)) return undefined
       const block = str(b, "block_id")
       if (!block || block === self) return undefined
-      // A block that is not a terminal, or that closed meanwhile, has no process: skip it.
-      const found = agentOf(parseJson(await run(["rex", "block", "call", "-b", block, "process"]).catch(() => "")))
-      if (!found) return undefined
-      const [status, input] = await Promise.all([
+      // One round per pane: status and screen are read before we know it is an agent.
+      const [proc, status, input] = await Promise.all([
+        run(["rex", "block", "call", "-b", block, "process"]).catch(() => ""),
         run(["rex", "block", "call", "-b", block, "program_status"]).then((t) => statusOf(parseJson(t)), () => ({})),
         readInput(block, run),
       ])
+      // A block that is not a terminal, or that closed meanwhile, has no process: skip it.
+      const found = agentOf(parseJson(proc))
+      if (!found) return undefined
       // An unnamed pane reports Rex's default label "shell" (measured 2026-12-21): name it by its folder.
       const named = str(b, "label")
       const label = named && named !== "shell" ? named : basename(found.cwd) || found.agent

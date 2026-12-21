@@ -62,10 +62,10 @@ vallow session list [--json]
 vallow session get [<session-id> | --repo <path>] [--json]
 vallow session findings [<session-id> | --repo <path>] [--introduced] [--json]
 vallow session navigate [<session-id> | --repo <path>] --finding <id> [--json]
-vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--json]
+vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--agent <name>] [--json]
 vallow session note list [<session-id> | --repo <path>] [--author user|agent] [--open] [--json]
 vallow session note rm [<session-id> | --repo <path>] <note-id> [--json]
-vallow session note reply [<session-id> | --repo <path>] <note-id> --body <text> [--json]
+vallow session note reply [<session-id> | --repo <path>] <note-id> --body <text> [--agent <name>] [--json]
 vallow session note resolve [<session-id> | --repo <path>] <note-id> [--json]
 vallow session note reopen [<session-id> | --repo <path>] <note-id> [--json]
 vallow session mark add [<session-id> | --repo <path>] --finding <id> [--tone <tone>] [--label <text>] [--focus] [--json]
@@ -94,8 +94,14 @@ vallow session rerun [<session-id> | --repo <path>] [--delegation <id>] [--json]
 - A thread is a root note and its replies. A reply has \`replyTo\` (the
   root's id); a resolved root has \`resolvedAt\`. \`reply\`, \`resolve\` and
   \`reopen\` accept any note in the thread and act on its root.
-- \`note list --open\` keeps notes whose thread is not resolved;
-  \`--author user\` keeps the user's own. \`get\` counts the open comments.
+- \`note list\` gives one entry per thread: the root note with its
+  \`replies\` nested (oldest first). \`--open\` keeps unresolved threads,
+  \`--author user\` threads the user started. Answer each thread once;
+  a user reply in it is part of the same comment. \`get\` counts the open
+  comments.
+- Your notes and replies carry your name (\`agentName\`), which the user
+  sees: Vallow reads it from your Rex pane. Outside Rex, pass \`--agent
+  <name>\` (pi, claude, codex, agy, opencode).
 - \`rerun\` waits for the run to finish and prints the new counts. If a run
   is already going, it says so and returns.
 - Quote \`--body\` and \`--label\` defensively in the shell.

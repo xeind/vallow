@@ -2,7 +2,8 @@
 // prompt tells the agent to fix them, leave a note, and re-run through the
 // session socket, so Vallow itself proves whether the fix worked.
 import { execFile } from "node:child_process"
-import { basename } from "node:path"
+import { accessSync, constants, realpathSync } from "node:fs"
+import { basename, delimiter, join } from "node:path"
 import type { Finding } from "../core/types.ts"
 
 export const DELEGATE_MODEL = "claude-bridge/claude-sonnet-5-5"
@@ -35,15 +36,44 @@ function shellWord(w: string): string {
   return /^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`
 }
 
+/** The real path of `name` on a PATH, or undefined when none is executable. */
+function onPath(name: string, path: string): string | undefined {
+  for (const dir of path.split(delimiter)) {
+    if (!dir) continue
+    try {
+      const file = join(dir, name)
+      accessSync(file, constants.X_OK)
+      return realpathSync(file)
+    } catch {
+      // Not here: try the next directory.
+    }
+  }
+  return undefined
+}
+
+function real(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
 /**
- * The command that reaches this Vallow, for the prompt: `node /abs/src/main.ts`
- * under Node, the binary's own path when native. The agent's PATH may hold
- * another vallow (Go v1, an older install), so the prompt never relies on it.
+ * The command that reaches this Vallow, for the prompt: plain `vallow` when
+ * the vallow on PATH is this build (`npm link`, the native binary), else
+ * `node /abs/src/main.ts` under Node or the binary's path. Another vallow on
+ * PATH (Go v1, an older install) never answers for this one. The agent's
+ * PATH is assumed to match Vallow's (inferred: both start from the user's
+ * login environment).
  */
-export function vallowCommand(execPath = process.execPath, argv = process.argv): string {
+export function vallowCommand(execPath = process.execPath, argv = process.argv, path = process.env["PATH"] ?? ""): string {
   const script = argv[1]
   const runtime = basename(execPath)
-  if (script && (runtime === "node" || runtime.startsWith("node."))) return `${shellWord(execPath)} ${shellWord(script)}`
+  const underNode = script !== undefined && (runtime === "node" || runtime.startsWith("node."))
+  const self = real(underNode ? script : execPath)
+  if (onPath("vallow", path) === self) return "vallow"
+  if (underNode) return `${shellWord(execPath)} ${shellWord(script)}`
   return shellWord(execPath)
 }
 
@@ -108,10 +138,22 @@ export function openCommand(anchor: string, root: string, prompt: string, size: 
 /** Runs argv and returns its stdout; rejects with stderr on a non-zero exit. */
 export type Runner = (argv: string[]) => Promise<string>
 
+/**
+ * The rex binary itself. Rex sets REX_BIN_DIR in its terminals; the `rex`
+ * first on PATH may be a shell wrapper, and a shell per call made 8
+ * parallel calls take 1230 ms instead of 177 ms (medians of 6, measured
+ * 2026-12-21 under load).
+ */
+export function rexBinary(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env["REX_BIN_DIR"]
+  return dir ? join(dir, "rex") : "rex"
+}
+
 export const runCommand: Runner = (argv) =>
   new Promise((resolve, reject) => {
-    const [file, ...args] = argv
-    if (!file) return reject(new Error("empty command"))
+    const [name, ...args] = argv
+    if (!name) return reject(new Error("empty command"))
+    const file = name === "rex" ? rexBinary() : name
     // `rex capture` prints the scrollback too, which can pass the 1 MiB default.
     execFile(file, args, { timeout: 15_000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr.trim() || err.message))

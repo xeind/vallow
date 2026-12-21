@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { listSessions, request, rootOf, type LiveSession } from "../session/client.ts"
 import { sessionDir } from "../session/dir.ts"
+import { callerAgent } from "../session/panes.ts"
 import { MARK_TONES, type SessionRequest } from "../session/protocol.ts"
 import { SKILL_TEXT } from "./skill.ts"
 
@@ -13,6 +14,8 @@ export interface CliIo {
   /** The session directory; tests point it at a temp directory. */
   dir: string
   cwd: string
+  /** Where REX_BLOCK is read to name the calling agent; none when absent (tests). */
+  env?: NodeJS.ProcessEnv
 }
 
 const defaultIo: CliIo = {
@@ -20,6 +23,7 @@ const defaultIo: CliIo = {
   err: (t) => process.stderr.write(t + "\n"),
   dir: sessionDir(),
   cwd: process.cwd(),
+  env: process.env,
 }
 
 export const USAGE = `Usage:
@@ -27,10 +31,10 @@ export const USAGE = `Usage:
   vallow session get [<session-id> | --repo <path>] [--json]
   vallow session findings [<session-id> | --repo <path>] [--introduced] [--json]
   vallow session navigate [<session-id> | --repo <path>] --finding <id> [--json]
-  vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--json]
+  vallow session note add [<session-id> | --repo <path>] --finding <id> --body <text> [--agent <name>] [--json]
   vallow session note list [<session-id> | --repo <path>] [--author user|agent] [--open] [--json]
   vallow session note rm [<session-id> | --repo <path>] <note-id> [--json]
-  vallow session note reply [<session-id> | --repo <path>] <note-id> --body <text> [--json]
+  vallow session note reply [<session-id> | --repo <path>] <note-id> --body <text> [--agent <name>] [--json]
   vallow session note resolve [<session-id> | --repo <path>] <note-id> [--json]
   vallow session note reopen [<session-id> | --repo <path>] <note-id> [--json]
   vallow session mark add [<session-id> | --repo <path>] --finding <id> [--tone <tone>] [--label <text>] [--focus] [--json]
@@ -40,9 +44,10 @@ export const USAGE = `Usage:
   vallow session rerun [<session-id> | --repo <path>] [--delegation <id>] [--json]
   vallow skill show
 
-With one live session, the session is chosen for you.`
+With one live session, the session is chosen for you. Run in an agent's
+Rex pane, note add and reply name that agent; --agent names it yourself.`
 
-const VALUE_FLAGS = ["--repo", "--finding", "--body", "--tone", "--label", "--left", "--right", "--delegation", "--author"]
+const VALUE_FLAGS = ["--repo", "--finding", "--body", "--tone", "--label", "--left", "--right", "--delegation", "--author", "--agent"]
 const RERUN_TIMEOUT_MS = 10 * 60 * 1000
 
 interface Args {
@@ -188,6 +193,21 @@ function buildRequest(command: string[], args: Args): { req: SessionRequest; res
   }
 }
 
+/**
+ * The usage lines for the words given (`session note` → every note command),
+ * longest matching prefix first; the whole usage for a bare group
+ * (`session`, `skill`) or when nothing matches.
+ */
+function usageFor(words: string[]): string {
+  const lines = USAGE.split("\n").filter((l) => l.startsWith("  vallow "))
+  for (let n = words.length; n > 1; n--) {
+    const prefix = `  vallow ${words.slice(0, n).join(" ")}`
+    const hits = lines.filter((l) => l === prefix || l.startsWith(prefix + " "))
+    if (hits.length > 0) return ["Usage:", ...hits].join("\n")
+  }
+  return USAGE
+}
+
 /** A reader that stops early (`| head`) closes the pipe: that is a normal end, not a crash. */
 export function exitOnClosedPipe(stream: NodeJS.WritableStream): void {
   stream.on("error", (e: NodeJS.ErrnoException) => {
@@ -199,6 +219,10 @@ export function exitOnClosedPipe(stream: NodeJS.WritableStream): void {
 export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<number> {
   if (io === defaultIo) exitOnClosedPipe(process.stdout)
   const [group, ...tail] = argv
+  if (tail.includes("--help") || tail.includes("-h") || tail[0] === "help") {
+    io.out(usageFor([group ?? "", ...tail.filter((w) => !w.startsWith("-") && w !== "help")]))
+    return 0
+  }
   if (group === "skill") {
     if (tail[0] === "show") {
       io.out(SKILL_TEXT)
@@ -207,9 +231,9 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     io.err(USAGE)
     return 2
   }
-  if (group !== "session" || tail.length === 0 || tail[0] === "--help" || tail[0] === "help") {
+  if (group !== "session" || tail.length === 0) {
     io.err(USAGE)
-    return group === "session" && tail.length > 0 ? 0 : 2
+    return 2
   }
 
   const sub = tail[0] === "note" || tail[0] === "mark" ? tail.slice(0, 2) : tail.slice(0, 1)
@@ -253,7 +277,15 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     io.err(`vallow: ${session}`)
     return 1
   }
-  const slow = built.req.op === "rerun" || built.req.op === "delegate"
+  const req = built.req
+  if (req.op === "note-add" || req.op === "note-reply") {
+    const name = args.flags.get("--agent")?.trim() || (await callerAgent(io.env ?? {}))
+    if (name) req.agentName = name
+  } else if (args.flags.has("--agent")) {
+    io.err("vallow: --agent works only with note add and note reply")
+    return 2
+  }
+  const slow = req.op === "rerun" || req.op === "delegate"
   const reply = await request(session.path, built.req, slow ? RERUN_TIMEOUT_MS : 5000)
   if (!reply.ok) {
     io.err(`vallow: ${reply.error}`)
