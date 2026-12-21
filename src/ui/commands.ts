@@ -1153,19 +1153,44 @@ export function helpEntries(ctx: Ctx): HelpEntry[] {
 
 /** 0 for no match; higher is better. Letters in order, more for runs and word starts. */
 export function fuzzyScore(query: string, text: string): number {
-  const q = query.toLowerCase()
+  const q = query.toLowerCase().replace(/\s+/g, "")
   const t = text.toLowerCase()
   if (q === "") return 1
-  let score = 1
-  let at = -1
-  for (const ch of q) {
-    const i = t.indexOf(ch, at + 1)
-    if (i < 0) return 0
-    if (i === at + 1) score += 3
-    if (i === 0 || /[\s.\-:/]/.test(t[i - 1] ?? "")) score += 2
-    at = i
+  const words = t.split(/[\s.\-:/]+/).filter(Boolean)
+  // Best first: a prefix of the text, of one word, pieces that each start a word, a run inside a word,
+  // then one word's letters in order from its first (fltr, filter). Letters spread over words never match.
+  const tier = t.startsWith(q)
+    ? 5
+    : words.some((w) => w.startsWith(q))
+      ? 4
+      : startsOfWords(q, words)
+        ? 3
+        : t.includes(q)
+          ? 2
+          : words.some((w) => w[0] === q[0] && inOrder(q, w))
+            ? 1
+            : 0
+  return tier === 0 ? 0 : tier * 100 - t.length / 10
+}
+
+function inOrder(q: string, word: string): boolean {
+  let at = 0
+  for (const ch of word) if (ch === q[at]) at++
+  return at === q.length
+}
+
+/** Whether q splits into prefixes of consecutive words: "sprev" in "scroll preview up", not "sup". */
+function startsOfWords(q: string, words: readonly string[]): boolean {
+  return words.some((_, w) => piecesFrom(q, words, w))
+}
+
+function piecesFrom(q: string, words: readonly string[], w: number): boolean {
+  if (q === "") return true
+  const word = words[w] ?? ""
+  for (let n = Math.min(q.length, word.length); n > 0; n--) {
+    if (word.startsWith(q.slice(0, n)) && piecesFrom(q.slice(n), words, w + 1)) return true
   }
-  return score - at / 100
+  return false
 }
 
 export interface PaletteEntry extends HelpEntry {
