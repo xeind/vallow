@@ -11,7 +11,7 @@ import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
 import { type AppDeps, themeControl, vallowApp } from "../app.ts"
 import { initialView, threadNotes, type ViewState } from "../state.ts"
-import { currentTheme, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
+import { currentTheme, mix, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
 import { ancestryIdle } from "./ancestry.ts"
 import { alignedRows, wordChanges } from "./compare.ts"
 import { truncatePath } from "./list.ts"
@@ -153,7 +153,8 @@ test("an agent's focus jumps the selection, flashes the row and says how to go b
   await new Promise((r) => setImmediate(r))
   t.settle()
   const s = t.screen().join("\n")
-  assert.ok(s.includes("agent moved focus · b back"), "toast")
+  assert.ok(s.includes("agent moved focus"), "toast")
+  assert.ok(s.includes(" b  back to my place "), "the way back leads the footer")
   // the list row, not the Detail heading that shows the same name
   assert.ok(t.find("├─ ") && t.find("└─ "), "the jump unfolds the clone")
   const row = t.find("▌1   ▾ PullQuoteCard.tsx:51")
@@ -757,3 +758,53 @@ for (const [w, h] of [[80, 24], [60, 16], [40, 12]] as const) {
     if (w >= 60) assert.match(status, / esc {2}back\b/)
   })
 }
+
+test("the ignore overlay lists the scopes and draws the highlighted one's config edit as a diff", async () => {
+  const before = '{\n  "entry": ["src/main.ts"]\n}'
+  const after = '{\n  "entry": ["src/main.ts"],\n  "ignoreDependencies": ["@astrojs/mdx"]\n}'
+  const ignorePicker = {
+    findingId: "x",
+    index: 1,
+    loading: false,
+    options: [
+      { scope: "file" as const, summary: "ignore package.json", edit: { path: ".fallowrc.json", before: "", after: '{ "ignorePatterns": ["package.json"] }' } },
+      { scope: "dependency" as const, summary: "ignore @astrojs/mdx", edit: { path: ".fallowrc.json", before, after } },
+    ],
+  }
+  const { t, press } = setup(80, 24, report(), ROOT, { start: { ...initialView(), overlay: "ignore", ignorePicker } })
+  await press()
+  matchesScreen("ignore-80x24", t.screen())
+  assert.ok(t.find("Ignore in the fallow config"))
+  assert.ok(t.find("dependency  ignore @astrojs/mdx"))
+  const add = t.find('+   "ignoreDependencies": ["@astrojs/mdx"]')
+  assert.ok(add, "the added line")
+  assert.equal(t.cell(add.x, add.y).bg, mix(nightingale.surface, nightingale.good, 0.25).toLowerCase(), "on a green tint")
+  assert.ok(t.find('-   "entry": ["src/main.ts"]'), "the changed line, removed")
+})
+
+test("the fix overlay says it is working, then lists fallow's plans and the files they change", async () => {
+  const fix = { findingId: "x", loading: true, plans: [], edits: [], others: 0 }
+  const { t, press, v } = setup(80, 24, report(), ROOT, { start: { ...initialView(), overlay: "fix", fix } })
+  await press()
+  assert.ok(t.find("fallow plans the fix…"))
+  const lines = Array.from({ length: 30 }, (_, i) => `const line${i} = ${i}`)
+  const before = ["export function useA(): string {", "  return fromA();", "}", ...lines].join("\n")
+  const plans = [{ type: "remove_export", at: { path: "src/b.ts", line: 1 }, name: "useA", status: "planned" as const }]
+  v.ctx.setView({ ...v.ctx.view, fix: { ...fix, loading: false, plans, edits: [{ path: "src/b.ts", before, after: before.replace("export function", "function") }], others: 1 } })
+  await press()
+  matchesScreen("fix-80x24", t.screen())
+  assert.ok(t.find("remove export useA"))
+  assert.ok(t.find("also 1 more of fallow's fixes in this file"))
+  assert.ok(t.find("- export function useA(): string {"))
+  assert.ok(t.find("+ function useA(): string {"))
+  assert.ok(t.find("⋯ 30 unchanged lines"), "the rest of the file folds")
+})
+
+test("in the list a toast leaves room for the first three keys and ?", async () => {
+  const { store, t, press, v } = setup(80, 24)
+  withThreads(store, store.get().result?.findings[0]?.id ?? "")
+  await press()
+  const status = t.screen().at(-1) ?? ""
+  assert.ok(v.ctx.view.toasts.length > 0, "a toast is up")
+  for (const want of [" ↵  open ", " t  comments ", " ?  help "]) assert.ok(status.includes(want), `${want} in ${status}`)
+})

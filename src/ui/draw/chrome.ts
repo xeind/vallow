@@ -135,10 +135,12 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
     x += 2
   }
   // In a mode its keys are the only way on, so they fit first and the toast
-  // takes what is left (review-4 P20). Otherwise the toast keeps up to half.
+  // takes what is left (review-4 P20). In the list the toast keeps up to half
+  // the line, but never the room of the first three keys and `?`.
   const msgFull = widthOf(msg)
   const room = Math.max(0, end - x)
-  const reserve = msgFull === 0 ? 0 : c.mode ? 0 : Math.min(msgFull, Math.floor(r.columns / 2), room) + 2
+  const core = c.hints.filter((h, i) => i < 3 || lasting(h)).reduce((n, h) => n + hintWidth(h), 0)
+  const reserve = msgFull === 0 || c.mode ? 0 : Math.max(0, Math.min(msgFull + 2, Math.floor(r.columns / 2), room - core))
   const hints = fitHints(c.hints, room - reserve, c.mode !== "")
   for (const h of hints) {
     const keys = h.keys[0] ?? ""

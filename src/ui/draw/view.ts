@@ -11,6 +11,7 @@ import { ink, paintGround } from "../theme/roles.ts"
 import { drawHeader, drawHelp, drawStatus } from "./chrome.ts"
 import { type ComposerBox, drawChooser, drawComposer, drawMenu } from "./chooser.ts"
 import { rememberTracked } from "./delegation.ts"
+import { drawEdits, fixLines, ignoreLines } from "./edits.ts"
 import { type DetailContext, drawDetail } from "./detail.ts"
 import { drawNotes } from "./notes.ts"
 import { drawAreaPanel, selectedRowRect } from "./list.ts"
@@ -197,6 +198,8 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
       index: v.themePicker.index,
       empty: "no themes",
     }, enter)
+  if (v.overlay === "ignore") drawEdits(frame, "Ignore in the fallow config", ignoreLines(v.ignorePicker), enter)
+  if (v.overlay === "fix") drawEdits(frame, "Fix with fallow", fixLines(v.fix), enter)
   if (v.overlay === "composer" && v.composer) drawComposer(frame, l.detail, composerBox(session, v.composer), enter)
   if (v.overlay === "agents") {
     const open = openUserThreads(session).length

@@ -1,0 +1,24 @@
+ ◆ vallow  src/ui/draw/testdata/project     ✓ 8 findings · 41 ms   fallow 3.3.0
+╭─ 1 Dead Code 1 · 2 Dupes 2 · 3 Health 5 ─────────────────────────────────────╮
+│  test only dependencies 1                                                    │
+│▌1   @astrojs/mdx                                                package.json │
+│                                                                              │
+│                                                                              │
+│                ╭─ Fix with fallow ──────────────────────────╮                │
+│                │ remove export useA                         │                │
+│                │ also 1 more of fallow's fixes in this file │                │
+╰────────────────│                                            │─────── 1 of 1 ─╯
+╭─ package.json:5│ src/b.ts                                   │────────────────╮
+│  @astrojs/mdx  │ - export function useA(): string {         │                │
+│                │ + function useA(): string {                │                │
+│  Rule        te│     return fromA();                        │                │
+│  File        pa│   }                                        │                │
+│  Line        58│ ⋯ 30 unchanged lines                       │                │
+│  Fixes       mo╰────────────────────────────────────────────╯                │
+│                                                                              │
+│   57     "astro": "^5.0.0",                                                  │
+│▌  58     "@astrojs/mdx": "^4.0.0",                                           │
+│   59     "react": "^19.0.0"                                                  │
+│   60   }                                                                     │
+╰─────────────────────────────────────────────────────────────── package.json ─╯
+  fix   ↵  write it   esc  cancel
