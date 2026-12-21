@@ -2,7 +2,9 @@
 // command table, and redraws when the store changes or something moves.
 import { type AppOptions, type Frame, type Key, runApp } from "tui"
 import { rerun, type Store } from "../core/store.ts"
-import type { Engine, Note, Panel } from "../core/types.ts"
+import type { Engine, Finding, Note, Panel } from "../core/types.ts"
+import type { FixPreview } from "../engines/types.ts"
+import type { SessionServer } from "../session/server.ts"
 import { loadConfig } from "../config/config.ts"
 import { loadState, statePath } from "../config/state.ts"
 import {
@@ -47,6 +49,8 @@ export interface AppDeps {
   delegate?: Ctx["delegate"]
   /** The user's agent panes and the comments prompt: the session server's agents. A is off without it. */
   agents?: Ctx["agents"]
+  /** fallow's fix preview for the menu's "fix with fallow"; off without it. */
+  fixPreview?: Ctx["fixPreview"]
   /** Wall clock, for elapsed times and toasts; tests pin it. */
   now?: () => number
   /** The view to start with (ux's startView); initialView() when absent. */
@@ -113,6 +117,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
     commands: deps.commands ?? commands,
     ...(deps.delegate ? { delegate: deps.delegate } : {}),
     ...(deps.agents ? { agents: deps.agents } : {}),
+    ...(deps.fixPreview ? { fixPreview: deps.fixPreview } : {}),
     ...(deps.themes ? { themes: deps.themes } : {}),
     ...(deps.statePath ? { statePath: deps.statePath } : {}),
   }
@@ -357,8 +362,29 @@ export function themeControl(redraw: () => void, pinned?: string): NonNullable<C
   }
 }
 
-/** Runs the TUI until the user quits, and the first run of the engine. Returns the exit code. */
-export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "statePath" | "themes" | "paletteWatcher" | "motion">): Promise<number> {
+/** What main.ts gives the TUI; everything else comes from config, state and the terminal. */
+export type VallowDeps = Omit<AppDeps, "commands" | "start" | "statePath" | "themes" | "paletteWatcher" | "motion">
+
+/** What the session server and the fallow engine give the TUI's commands: p/P, A, and the menu's fix. */
+export interface Wiring {
+  server: Pick<SessionServer, "delegate" | "agents">
+  /** fallow's fix preview on the project; absent when Vallow reads a saved report. */
+  fixPreview?: (root: string, opts: { findings: readonly Finding[] }) => Promise<FixPreview>
+  root: string
+}
+
+export function wiredDeps(w: Wiring): Pick<AppDeps, "delegate" | "agents" | "fixPreview"> {
+  const { server, fixPreview } = w
+  return {
+    delegate: (ids) => server.delegate(ids),
+    // the server builds the prompt with its own session id
+    agents: { list: () => server.agents.list(), send: (block, prompt) => server.agents.send(block, prompt), prompt: () => server.agents.prompt() },
+    ...(fixPreview ? { fixPreview: (findings: readonly Finding[]) => fixPreview(w.root, { findings }) } : {}),
+  }
+}
+
+/** Everything runVallow does before the terminal is taken: config, theme, the start view, the ctx. */
+export async function prepareVallow(deps: VallowDeps) {
   const { config, issues } = loadConfig(undefined, { themes: themeNames })
   const bound = bindCommands(commands, config.keybindings)
   const path = statePath()
@@ -367,8 +393,9 @@ export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "stat
   const themeName = config.theme ?? loadState(path).theme ?? DEFAULT_THEME
   const theme = await loadTheme(themeName)
   if (theme) setTheme(theme)
-  let redraw = () => {}
-  const paletteWatcher = createPaletteWatcher({ write: (s) => process.stdout.write(s), changed: () => redraw() })
+  const screen = { redraw: () => {} }
+  const redraw = () => screen.redraw()
+  const paletteWatcher = createPaletteWatcher({ write: (s) => process.stdout.write(s), changed: redraw })
   const v = vallowApp({
     ...deps,
     commands: bound.commands,
@@ -381,6 +408,12 @@ export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "stat
   for (const issue of issues) toast(v.ctx, issue, "error")
   for (const issue of bound.issues) toast(v.ctx, `keybindings.${issue.id}: ${issue.message}`, "error")
   if (!theme) toast(v.ctx, `theme ${themeName} is not available; using ${DEFAULT_THEME}`, "error")
+  return { v, bound, paletteWatcher, screen }
+}
+
+/** Runs the TUI until the user quits, and the first run of the engine. Returns the exit code. */
+export async function runVallow(deps: VallowDeps): Promise<number> {
+  const { v, bound, paletteWatcher, screen } = await prepareVallow(deps)
 
   // The editor hand-off stops the app, runs the editor on the terminal, and
   // starts a new app on the same state (docs/v2/PROBES.md).
@@ -394,7 +427,7 @@ export async function runVallow(deps: Omit<AppDeps, "commands" | "start" | "stat
   // one agent server for the whole run, so `vallow mcp` keeps reaching it across editor hand-offs
   const options = { ...v.options, agent: vallowAgent(bound.commands) }
   let handle = runApp(options)
-  redraw = () => handle.redraw()
+  screen.redraw = () => handle.redraw()
   let detach = v.attach(handle, handOff)
   void rerun(deps.store, deps.engine, deps.args)
   for (;;) {
