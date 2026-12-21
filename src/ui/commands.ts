@@ -8,7 +8,7 @@ import type { Key } from "tui"
 import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
 import { rerun } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
-import { isDegraded, panelOf, type Engine, type Location, type Panel, type Session } from "../core/types.ts"
+import { isDegraded, panelOf, type Engine, type Location, type Note, type Panel, type Session } from "../core/types.ts"
 import { runCommand as runProcess, splitBlockId, type Launch, type Runner } from "../session/delegate.ts"
 import { diffLaunch } from "./flows/diff.ts"
 import { loadState, updateState } from "../config/state.ts"
@@ -414,6 +414,24 @@ function toggleResolved(ctx: Ctx): void {
   if (!root) return
   if (root.resolvedAt) ctx.store.dispatch({ type: "note-reopened", noteId: root.id })
   else ctx.store.dispatch({ type: "note-resolved", noteId: root.id, at: new Date().toISOString() })
+}
+
+/** The thread R acts on from the list: the row's oldest open one, else its newest resolved one. */
+function rowThread(ctx: Ctx): Note | undefined {
+  const s = ctx.store.get()
+  const id = selectedRow(s, ctx.view)?.finding.id
+  if (id === undefined) return undefined
+  const roots = threadNotes(s, ctx.view, id).filter((n) => n.replyTo === undefined)
+  return roots.find((n) => !n.resolvedAt) ?? roots.at(-1)
+}
+
+function resolveRow(ctx: Ctx): void {
+  const root = rowThread(ctx)
+  if (!root) return
+  const first = root.body.split("\n")[0] ?? ""
+  if (root.resolvedAt) ctx.store.dispatch({ type: "note-reopened", noteId: root.id })
+  else ctx.store.dispatch({ type: "note-resolved", noteId: root.id, at: new Date().toISOString() })
+  toast(ctx, `${root.resolvedAt ? "reopened" : "resolved"} “${first}” · R ${root.resolvedAt ? "resolves" : "reopens"} it`)
 }
 
 const hasOpenComments = (ctx: Ctx) => openUserThreads(ctx.store.get()).length > 0
@@ -882,7 +900,8 @@ export const commands: readonly Command[] = [
 
   // Comments: m writes, t walks a finding's threads, A sends the open ones to an agent.
   { id: "comment.new", agent: { refused: "writes as the user" }, keys: ["m"], label: "comment", group: "Finding", modes: ["normal", "thread"], enabled: (c) => commentTarget(c) !== undefined, run: (c) => openComposer(c, commentTarget(c) ?? "") },
-  { id: "thread.open", agent: "safe", keys: ["t"], label: "comments on this finding", group: "Finding", modes: N, enabled: (c) => { const id = selectedRow(c.store.get(), c.view)?.finding.id; return id !== undefined && threadNotes(c.store.get(), c.view, id).length > 0 }, run: openThread },
+  { id: "thread.open", agent: "safe", keys: ["t"], label: "comments", group: "Finding", modes: N, footer: 1.5, enabled: (c) => { const id = selectedRow(c.store.get(), c.view)?.finding.id; return id !== undefined && threadNotes(c.store.get(), c.view, id).length > 0 }, run: openThread },
+  { id: "row.resolve", agent: { refused: "changes the user's thread" }, keys: ["R"], label: (c) => (rowThread(c)?.resolvedAt ? "reopen comment" : "resolve comment"), group: "Finding", modes: N, enabled: (c) => rowThread(c) !== undefined, run: resolveRow },
   { id: "agents.open", agent: { refused: "sends the user's comments to an agent" }, keys: ["A"], label: "send comments to my agent", group: "Finding", modes: ["normal", "thread"], enabled: (c) => c.agents !== undefined && hasOpenComments(c), run: openAgents },
   { id: "thread.down", agent: "safe", keys: ["j", "down"], label: "next note", group: "Finding", modes: ["thread"], enabled: always, run: (c) => stepNote(c, 1) },
   { id: "thread.up", agent: "safe", keys: ["k", "up"], label: "previous note", group: "Finding", modes: ["thread"], enabled: always, run: (c) => stepNote(c, -1) },
