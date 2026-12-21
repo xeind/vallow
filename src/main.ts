@@ -87,14 +87,18 @@ async function main(argv: string[]): Promise<number> {
   // the project's saved comments come back before anything reads the store, so none toasts as new
   const stopSaving = keepNotes(store, notesPath(root))
   const server = await startSessionServer({ store, engine, args: o.args })
+  let code = 1
   try {
     // A sends the open comments to one of the user's agent panes; the server builds the prompt with its own id
     const agents = { list: () => server.agents.list(), send: (block: string, prompt: string) => server.agents.send(block, prompt), prompt: () => server.agents.prompt() }
-    return await runVallow({ store, engine, args: o.args, delegate: (ids) => server.delegate(ids), agents })
+    code = await runVallow({ store, engine, args: o.args, delegate: (ids) => server.delegate(ids), agents })
   } finally {
     stopSaving()
     await server.close()
   }
+  // tui's agentServer().listen() drops the stop function of its agent socket,
+  // which keeps Node alive after q; ours are closed, so exit (the TUI path only)
+  process.exit(code)
 }
 
 process.exitCode = await main(process.argv.slice(2))
