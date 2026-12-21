@@ -283,7 +283,10 @@ export function vallowApp(deps: AppDeps): VallowApp {
     const ids = [...new Set(replies.map((n) => n.findingId))]
     const f = s.result?.findings.find((x) => x.id === ids[0])
     const where = ids.length > 1 ? `${ids.length} findings` : f ? show({ finding: f, at: f.at, depth: 0 }, cloneNames(s)).title : "a finding"
-    toast(ctx, `agent replied on ${where} · ]n`)
+    // one named agent says its name; several, or none named, say "agent"
+    const names = new Set(replies.map((n) => n.agentName ?? "agent"))
+    const who = names.size === 1 ? [...names][0] : "agent"
+    toast(ctx, `${who} replied on ${where} · ]n`)
   }
 
   return {
