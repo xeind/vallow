@@ -1148,9 +1148,11 @@ export const HINT_IDS = ["cursor.down", "finding.open", "panel.next", "filter.op
 
 export function hintEntries(ctx: Ctx): HelpEntry[] {
   const table = tableOf(ctx)
-  return HINT_IDS.flatMap((id) => {
+  // A row with a thread puts t right after open, where a narrow footer keeps it (review-3 D3).
+  const ids = HINT_IDS.flatMap((id) => (id === "finding.open" ? [id, "thread.open"] : [id]))
+  return ids.flatMap((id) => {
     const c = table.find((x) => x.id === id)
-    return c && c.keys.length > 0 ? [entry(c, ctx)] : []
+    return c && c.keys.length > 0 && (id !== "thread.open" || c.enabled(ctx)) ? [entry(c, ctx)] : []
   })
 }
 
