@@ -40,17 +40,16 @@ export interface Composer {
   text: string
 }
 
-/** An agent pane in this Rex session, found by agent-api from its foreground process. */
+/** An agent pane in this Rex session: the fields of agent-api's AgentPane (src/session/panes.ts) the picker reads. */
 export interface AgentPane {
   block: string
   agent: string
   label: string
-  /** The pane's working directory: panes in this project list first. */
   cwd?: string
-  /** The agent is mid-task, as Rex reports it. */
-  busy?: boolean
-  /** Its input line holds text the user has not sent; Vallow never sends into it. */
-  draft?: boolean
+  /** What the agent last reported through Rex, e.g. "working". */
+  state?: string
+  /** "draft": its input line holds unsent text, so Vallow never sends there. */
+  input?: "empty" | "draft" | "unknown"
 }
 
 /** One row of the A picker: `label` and the dim `detail` are what ui draws. */

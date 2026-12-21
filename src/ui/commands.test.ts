@@ -23,6 +23,7 @@ import {
 import { loadState, statePath, updateState } from "../config/state.ts"
 import { diffLaunch } from "./flows/diff.ts"
 import { vallowApp } from "./app.ts"
+import type { AgentPane as RealAgentPane } from "../session/panes.ts"
 import { startView } from "./flows/remember.ts"
 import { editorLaunch } from "./flows/editor.ts"
 import { comparedCopies, initialView, rowsOf, selectedNote, selectedRow, type AgentPane, type ViewState } from "./state.ts"
@@ -1156,12 +1157,12 @@ test("A lists the agent panes, sends the prompt to the picked one and remembers 
   assert.equal(f.sent.at(-1)?.block, "block:agy", "the picker starts on the remembered pane")
 })
 
-test("review-3 D2: this project's panes list first, working sessions are marked, a first send starts on new pi", async () => {
+test("review-3 D2, review-4 E2: this project's panes first, working only from the pane's reported state, a first send starts on new pi", async () => {
   const h = await harness()
   h.ctx.delegate = async () => ({ pane: "block:new" })
   h.ctx.agents = fakeAgents([
     { block: "block:1", agent: "pi", label: "v2-review", cwd: "/elsewhere" },
-    { block: "block:2", agent: "pi", label: "pi", cwd: "/elsewhere", busy: true },
+    { block: "block:2", agent: "pi", label: "pi", cwd: "/elsewhere", state: "working" },
     { block: "block:3", agent: "agy", label: "vallow", cwd: h.root },
   ]).agents
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))
@@ -1169,7 +1170,7 @@ test("review-3 D2: this project's panes list first, working sessions are marked,
   const p = h.ctx.view.agentPicker
   assert.deepEqual(p.entries.map((e) => [e.label, e.detail]), [
     ["vallow", "agy · this project"],
-    ["v2-review", "pi · working"],
+    ["v2-review", "pi"],
     ["pi", "pi · working"],
     ["new pi beside vallow", "new"],
     ["copy prompt", "copy"],
@@ -1178,8 +1179,12 @@ test("review-3 D2: this project's panes list first, working sessions are marked,
 })
 
 test("review-3 D5: a pane with an unsent draft is marked, never sent to, and never the start", async () => {
+  // agent-api's panes must fit ux's: a renamed field there fails tsc here.
+  const real: RealAgentPane[] = [{ block: "b", agent: "agy", label: "agy", cwd: "/", input: "draft" }]
+  const fits: AgentPane[] = real
+  assert.equal(fits[0]?.input, "draft")
   const h = await harness()
-  const f = fakeAgents([{ block: "block:agy", agent: "agy", label: "agy", draft: true }])
+  const f = fakeAgents([{ block: "block:agy", agent: "agy", label: "agy", input: "draft" }])
   h.ctx.agents = f.agents
   h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
   updateState(h.ctx.statePath, (s) => ({ ...s, agentPanes: { [h.root]: "block:agy" } }))

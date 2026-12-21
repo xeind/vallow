@@ -456,9 +456,8 @@ function resolveRow(ctx: Ctx): void {
 const hasOpenComments = (ctx: Ctx) => openUserThreads(ctx.store.get()).length > 0
 
 function paneDetail(p: AgentPane, here: boolean): string {
-  if (p.draft) return `${p.agent} · unsent draft`
-  // v2-* panes are the user's own working sessions (review-3 D2).
-  if (p.busy || p.label.startsWith("v2-")) return `${p.agent} · working`
+  if (p.input === "draft") return `${p.agent} · unsent draft`
+  if (p.state === "working") return `${p.agent} · working`
   return here ? `${p.agent} · this project` : p.agent
 }
 
@@ -481,7 +480,7 @@ function openAgents(ctx: Ctx): Promise<void> | void {
       const inProject = (p: AgentPane) => p.cwd !== undefined && (p.cwd === root || p.cwd.startsWith(`${root}/`))
       const ordered = [...panes.filter(inProject), ...panes.filter((p) => !inProject(p))]
       const entries: AgentEntry[] = [...ordered.map((p) => ({ kind: "pane" as const, ...p, detail: paneDetail(p, inProject(p)) })), ...fixed]
-      const last = entries.findIndex((e) => e.kind === "pane" && e.block === remembered && !e.draft)
+      const last = entries.findIndex((e) => e.kind === "pane" && e.block === remembered && e.input !== "draft")
       const index = last >= 0 ? last : entries.findIndex((e) => e.kind !== "pane")
       update(ctx, (v) => ({
         ...v,
@@ -510,7 +509,7 @@ async function sendComments(ctx: Ctx): Promise<void> {
   }
   if (entry.kind === "new-pi") return delegateFindings(ctx, [...new Set(open.map((n) => n.findingId))])
   // Sent text joins whatever the agent's input holds; the user's draft is theirs (review-3 D5).
-  if (entry.draft) return toast(ctx, `${entry.label} has an unsent draft: send or clear it there, then A`, "error")
+  if (entry.input === "draft") return toast(ctx, `${entry.label} has an unsent draft: send or clear it there, then A`, "error")
   try {
     await agents.send(entry.block, agents.prompt(s))
   } catch (e) {
