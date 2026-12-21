@@ -22,6 +22,7 @@ import {
 } from "./commands.ts"
 import { loadState, statePath, updateState } from "../config/state.ts"
 import { diffLaunch } from "./flows/diff.ts"
+import { vallowApp } from "./app.ts"
 import { startView } from "./flows/remember.ts"
 import { editorLaunch } from "./flows/editor.ts"
 import { comparedCopies, initialView, rowsOf, selectedNote, selectedRow, type AgentPane, type ViewState } from "./state.ts"
@@ -1059,6 +1060,21 @@ test("review-3 D3: a row with a thread shows t in the footer, and R resolves and
   assert.equal(h.ctx.store.get().notes[0]?.resolvedAt, undefined)
   await h.press("j")
   assert.ok(!helpEntries(h.ctx).some((e) => e.id === "row.resolve"), "beta has no thread")
+})
+
+test("review-3 D3 at 80 columns: with the first-run hint on, t comments follows ↵ open in the drawn footer", async () => {
+  const root = mkdtempSync(join(tmpdir(), "vallow-ux-"))
+  writeFileSync(join(root, "a.ts"), "export function alpha() {}\n")
+  const store = createStore(root, "fake")
+  store.dispatch({ type: "run-finished", at: 0, result: { engineVersion: "1", elapsedMs: 1, findings: [dead("alpha", "unused-export", "a.ts", 1)] } })
+  store.dispatch(note("user-1", "alpha", "user"))
+  const idle: Engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 1, findings: [] }) }
+  const v = vallowApp({ store, engine: idle, args: [], now: () => 1000, motion: "off", start: { ...initialView(), firstRunHint: true } })
+  const t = createTestApp({ ...v.options, columns: 80, rows: 24 })
+  v.attach({ redraw: () => t.frame.redraw(), stop: () => {} }, async (fn) => fn())
+  t.settle()
+  const footer = t.screen().filter((l) => l.trim() !== "").at(-1) ?? ""
+  assert.match(footer, /↵\s+open\s+t\s+comments/, footer)
 })
 
 test("thread mode is modal: list keys do not move the list behind it", async () => {
