@@ -139,7 +139,7 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
   const msgFull = widthOf(msg)
   const room = Math.max(0, end - x)
   const reserve = msgFull === 0 ? 0 : c.mode ? 0 : Math.min(msgFull, Math.floor(r.columns / 2), room) + 2
-  const hints = fitHints(c.hints, room - reserve)
+  const hints = fitHints(c.hints, room - reserve, c.mode !== "")
   for (const h of hints) {
     const keys = h.keys[0] ?? ""
     x = text(frame, x, r.y, ` ${keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), r)
@@ -151,25 +151,34 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
 }
 
 const hintWidth = (h: HelpEntry): number => widthOf(h.keys[0] ?? "") + 2 + (h.label ? widthOf(h.label) + 3 : 1)
+/** Commands that work in every mode; in a mode they make room for its own keys first. */
+const EVERYWHERE = new Set(["help.open", "app.quit", "app.interrupt"])
 /** Keys that lead to every other key: they drop last. */
 const lasting = (h: HelpEntry): boolean => h.keys.some((k) => k === "?" || k === "esc")
 
 /**
- * The hints that fit in `room` columns, in their table order. First `esc`
- * loses its label, which everyone knows; then hints drop whole, the lowest
- * place first, and `?` and `esc` only when nothing else is left to drop.
+ * The hints that fit in `room` columns, in table order; the lowest place
+ * drops first, `?` and `esc` last. In a mode its own keys outrank the rest:
+ * `?` and `q` go, labels shorten to a word ("esc back"), then go.
  */
-export function fitHints(hints: readonly HelpEntry[], room: number): HelpEntry[] {
+export function fitHints(hints: readonly HelpEntry[], room: number, inMode = false): HelpEntry[] {
   const width = (hs: readonly HelpEntry[]) => hs.reduce((n, h) => n + hintWidth(h), 0)
-  if (width(hints) > room) hints = hints.map((h) => (h.keys[0] === "esc" ? { ...h, label: "" } : h))
-  const keep = new Set(hints)
+  const firstWord = (h: HelpEntry): HelpEntry => ({ ...h, label: h.label.split(" ")[0] ?? "" })
+  let list = [...hints]
+  if (inMode) {
+    if (width(list) > room) list = list.filter((h) => !EVERYWHERE.has(h.id))
+    if (width(list) > room) list = list.map(firstWord)
+    const bare = [...list.keys()].reverse().sort((a, b) => Number(lasting(list[a] as HelpEntry)) - Number(lasting(list[b] as HelpEntry)))
+    for (const i of bare) if (width(list) > room) list[i] = { ...(list[i] as HelpEntry), label: "" }
+  } else if (width(list) > room) list = list.map((h) => (h.keys[0] === "esc" ? firstWord(h) : h))
+  const keep = new Set(list)
   const used = () => width([...keep])
-  const order = [...hints.filter((h) => !lasting(h)).reverse(), ...hints.filter(lasting).reverse()]
+  const order = [...list.filter((h) => !lasting(h)).reverse(), ...list.filter(lasting).reverse()]
   for (const h of order) {
     if (used() <= room) break
     keep.delete(h)
   }
-  return hints.filter((h) => keep.has(h))
+  return list.filter((h) => keep.has(h))
 }
 
 interface HelpLine {
