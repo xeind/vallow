@@ -57,4 +57,4 @@
 │                                                                              ││                                                                              ││                                      │
 │                                                                              ││                                                                              ││                                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────── PullQuoteCard.tsx ─╯╰──────────────────────────────────────╯
-  ↵  open   ␣  expand   c  compare copies   a  actions   /  filter   r  refresh   ?  help   q  quit
+  ↵  open   t  comments   ␣  expand   c  compare copies   a  actions   /  filter   r  refresh   ?  help   q  quit

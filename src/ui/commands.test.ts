@@ -1044,6 +1044,23 @@ test("t walks a finding's threads: r replies to the note, R resolves the thread,
   assert.equal(h.runs, 1, "outside a thread r refreshes")
 })
 
+test("review-3 D3: a row with a thread shows t in the footer, and R resolves and reopens it from the list", async () => {
+  const h = await harness()
+  const chips = () => footerHints(h.ctx).map((e) => `${e.keys[0]} ${e.label}`)
+  assert.ok(!chips().includes("t comments"), "no thread, no chip")
+  h.ctx.store.dispatch({ type: "note-added", note: { ...note("user-1", "alpha", "user").note, body: "Is this used?\nby docs" } })
+  assert.deepEqual(chips().slice(0, 2), ["↵ open", "t comments"])
+  await h.press("R")
+  assert.ok(h.ctx.store.get().notes[0]?.resolvedAt, "resolved without entering the thread")
+  assert.equal(h.ctx.view.thread, undefined)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "resolved “Is this used?” · R reopens it")
+  assert.equal(helpEntries(h.ctx).find((e) => e.id === "row.resolve")?.label, "reopen comment")
+  await h.press("R")
+  assert.equal(h.ctx.store.get().notes[0]?.resolvedAt, undefined)
+  await h.press("j")
+  assert.ok(!helpEntries(h.ctx).some((e) => e.id === "row.resolve"), "beta has no thread")
+})
+
 test("thread mode is modal: list keys do not move the list behind it", async () => {
   const h = await harness()
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))

@@ -57,4 +57,4 @@
 │                                                                              ││                                                                              ││                                      │
 │                                                                              ││                                                                              ││                                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────── PullQuoteCard.tsx ─╯╰──────────────────────────────────────╯
- ✎ 2 open   ↵  open   ␣  expand   c  compare copies   a  actions   /  filter   r  refresh   ?  help   q  quit                           agent replied on PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46 · ]n
+ ✎ 2 open   ↵  open   t  comments   ␣  expand   c  compare copies   a  actions   /  filter   r  refresh   ?  help   q  quit             agent replied on PullQuoteCard.tsx:51 ↔ HeroSection.tsx:46 · ]n
