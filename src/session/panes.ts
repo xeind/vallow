@@ -2,7 +2,7 @@
 // Vallow's Rex session. `A` in the TUI lists them and sends one of them the
 // user's open comments, so the user keeps working with the agent they chose.
 import { basename } from "node:path"
-import { runCommand, type Runner } from "./delegate.ts"
+import { cliSentence, runCommand, type Runner } from "./delegate.ts"
 
 export const AGENT_NAMES = ["pi", "claude", "codex", "agy", "opencode"] as const
 export type AgentName = (typeof AGENT_NAMES)[number]
@@ -180,7 +180,8 @@ export function commentsPrompt(p: CommentsPromptInput): string {
   const count = `${p.open} open comment${p.open === 1 ? "" : "s"}`
   return [
     `I left ${count} in Vallow session ${id} (${p.root}).`,
-    `Run Vallow's CLI as \`${v}\`, not a \`vallow\` on PATH. First run \`${v} skill show\` and follow it.`,
+    cliSentence(v),
+    `First run \`${v} skill show\` and follow it.`,
     `Read them with \`${v} session note list ${id} --author user --open\`,`,
     `answer each in its thread with \`${v} session note reply ${id} <note-id> --body "<answer>"\`,`,
     `resolve the ones you fixed with \`${v} session note resolve ${id} <note-id>\`,`,

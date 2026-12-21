@@ -152,11 +152,17 @@ test("statusOf takes the newest record", () => {
   assert.deepEqual(statusOf("x"), {})
 })
 
+test("with this build on PATH, the prompt says plain vallow in one short sentence", () => {
+  const p = commentsPrompt({ command: "vallow", sessionId: "s1", root: "/r", open: 1 })
+  assert.match(p, /^I left 1 open comment in Vallow session s1 \(\/r\)\. Use `vallow` \(on PATH, this build\)\. First run `vallow skill show`/)
+  assert.ok(!p.includes("not a"))
+})
+
 test("the prompt counts comments and names every step", () => {
   const p = commentsPrompt({ command: "node /v/main.ts", sessionId: "s1", root: "/r", open: 3 })
   assert.equal(
     p,
-    "I left 3 open comments in Vallow session s1 (/r). Run Vallow's CLI as `node /v/main.ts`, not a `vallow` on PATH. " +
+    "I left 3 open comments in Vallow session s1 (/r). Run Vallow's CLI as `node /v/main.ts`; a `vallow` on PATH may be another version. " +
       "First run `node /v/main.ts skill show` and follow it. Read them with `node /v/main.ts session note list s1 --author user --open`, " +
       'answer each in its thread with `node /v/main.ts session note reply s1 <note-id> --body "<answer>"`, ' +
       "resolve the ones you fixed with `node /v/main.ts session note resolve s1 <note-id>`, then run `node /v/main.ts session rerun s1`.",

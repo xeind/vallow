@@ -24,7 +24,13 @@ test("the prompt names the finding, fallow's suggestion, the session and the ste
   assert.match(p, /`\/opt\/vallow session note add ab12cd34 --finding <id>/)
   assert.match(p, /`\/opt\/vallow session rerun ab12cd34 --delegation d-1`/)
   // every CLI line names the exact command, never a bare `vallow` from PATH
-  assert.doesNotMatch(p.replace("not a `vallow` on PATH", "").replace("where it says `vallow`", ""), /`vallow /)
+  assert.doesNotMatch(p.replace("a `vallow` on PATH", "").replace("where it says `vallow`", ""), /`vallow /)
+})
+
+test("with this build on PATH, the delegation prompt says plain vallow without a translation note", () => {
+  const p = delegationPrompt({ command: "vallow", root: "/repo", sessionId: "ab12cd34", delegationId: "d-1", findings: [lodash] })
+  assert.match(p, /^Use `vallow` \(on PATH, this build\)\.$/m)
+  assert.match(p, /^First run `vallow skill show` and follow it\. The user's Vallow is session ab12cd34;/m)
 })
 
 test("several findings go in one prompt", () => {

@@ -77,6 +77,12 @@ export function vallowCommand(execPath = process.execPath, argv = process.argv, 
   return shellWord(execPath)
 }
 
+/** The prompt's sentence that names the CLI to use: see vallowCommand(). */
+export function cliSentence(command: string): string {
+  if (command === "vallow") return "Use `vallow` (on PATH, this build)."
+  return `Run Vallow's CLI as \`${command}\`; a \`vallow\` on PATH may be another version.`
+}
+
 export interface PromptInput {
   /** How the agent runs this Vallow's CLI: see vallowCommand(). */
   command: string
@@ -94,8 +100,8 @@ export function delegationPrompt(p: PromptInput): string {
     `Fix ${one ? "this Vallow finding" : `these ${p.findings.length} Vallow findings`} in ${p.root}:`,
     ...p.findings.map(describe),
     "",
-    `Run Vallow's CLI as \`${v}\`, not a \`vallow\` on PATH, which may be another version.`,
-    `First run \`${v} skill show\` and follow it; where it says \`vallow\`, use \`${v}\`. The user's Vallow is session ${p.sessionId}; pass that id to every \`session\` command.`,
+    cliSentence(v),
+    `First run \`${v} skill show\` and follow it${v === "vallow" ? "" : `; where it says \`vallow\`, use \`${v}\``}. The user's Vallow is session ${p.sessionId}; pass that id to every \`session\` command.`,
     `When you are done, leave one note per finding with what you changed: \`${v} session note add ${p.sessionId} --finding <id> --body "<what you changed>"\`.`,
     `Then run \`${v} session rerun ${p.sessionId} --delegation ${p.delegationId}\` and report which of ${ids.join(", ")} it lists as fixed.`,
     "Change only what the finding needs. Do not commit.",
