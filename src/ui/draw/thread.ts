@@ -84,11 +84,11 @@ export function drawThread(frame: Frame, box: Rect, y: number, end: number, o: T
 
 /**
  * Findings that left the result but still carry comment threads, newest
- * activity first. None on a degraded run, where a finding may be missing
- * only because fallow could not read its file.
+ * activity first. A degraded run counts them too: the answers must stay
+ * readable, and goneSummary says the finding may come back.
  */
 export function goneThreads(s: Session, v: ViewState): string[] {
-  if (!s.result || isDegraded(s.result)) return []
+  if (!s.result) return []
   const live = new Set(s.result.findings.map((f) => f.id))
   const out: string[] = []
   for (const n of [...s.notes].reverse()) {
@@ -106,13 +106,26 @@ export function goneName(s: Session, v: ViewState, findingId: string): string {
   return first ? `“${first}”` : findingId
 }
 
-/** "✓ 2 answered on fixed findings", with "✎ 1 open" first while any wait. */
-export function goneSummary(s: Session, v: ViewState): { text: string; open: boolean } | undefined {
+export interface GoneSummary {
+  /** Threads still open, and threads resolved, on findings that left the result. */
+  open: number
+  answered: number
+  /** The run was incomplete: the findings may only be missing, and may come back. */
+  degraded: boolean
+  /** For Detail: "✎ 1 open, ✓ 2 answered on fixed findings". */
+  text: string
+  /** For the status line: "✓ 2 answered", or "✎ 1 on fixed findings" while none is answered. */
+  short: string
+}
+
+export function goneSummary(s: Session, v: ViewState): GoneSummary | undefined {
   const ids = goneThreads(s, v)
-  if (ids.length === 0) return undefined
+  if (ids.length === 0 || !s.result) return undefined
   const roots = ids.flatMap((id) => threadNotes(s, v, id).filter((n) => n.replyTo === undefined))
   const open = roots.filter((n) => n.resolvedAt === undefined).length
-  const done = roots.length - open
-  const parts = [...(open > 0 ? [`✎ ${open} open`] : []), ...(done > 0 ? [`✓ ${done} answered`] : [])]
-  return { text: `${parts.join(", ")} on fixed findings`, open: open > 0 }
+  const answered = roots.length - open
+  const degraded = isDegraded(s.result)
+  const where = degraded ? "findings missing from this run" : "fixed findings"
+  const parts = [...(open > 0 ? [`✎ ${open} open`] : []), ...(answered > 0 ? [`✓ ${answered} answered`] : [])]
+  return { open, answered, degraded, text: `${parts.join(", ")} on ${where}`, short: answered > 0 ? `✓ ${answered} answered` : `✎ ${open} on ${degraded ? "missing" : "fixed"} findings` }
 }

@@ -11,6 +11,7 @@ import { fit } from "./list.ts"
 import { count } from "./model.ts"
 import { drawPanel, drawScrollbar } from "./panel.ts"
 import type { HelpEntry } from "../commands.ts"
+import type { GoneSummary } from "./thread.ts"
 import type { Toast } from "../state.ts"
 
 const WAVE_CELLS = 6
@@ -110,6 +111,8 @@ export interface StatusContext {
   mode: string
   /** The user's comment threads still waiting for an answer: "✎ 3 open" while any wait. */
   open?: number
+  /** Threads on findings that left the result: always named, so their answers stay reachable. */
+  gone?: GoneSummary
 }
 
 /** Key hints on the left; the newest toast or the run's error on the right. */
@@ -120,19 +123,31 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
     : run.state === "failed"
       ? [run.error.split("\n")[0] ?? "", "bad" as const]
       : ["", "text" as const]
-  const msgW = Math.min(widthOf(msg), Math.floor(r.columns / 2))
-  const limit = r.x + r.columns - (msgW > 0 ? msgW + 3 : 1)
+  const end = r.x + r.columns - 1
   let x = r.x + 1
   // the mode badge never drops: it says where keys go
   if (c.mode) x = text(frame, x, r.y, ` ${c.mode} `, ink(frame, { fg: "surface", bg: "accent", bold: true }), r) + 1
   // like the mode, the open count never drops: it is what the user is waiting on
   if (c.open) x = text(frame, x, r.y, `✎ ${count(c.open)} open`, ink(frame, { fg: "warn", bold: true }), r) + 2
-  for (const h of fitHints(c.hints, limit - x)) {
+  if (c.gone) {
+    x = text(frame, x, r.y, c.gone.short, ink(frame, { fg: c.gone.answered > 0 ? "good" : "warn", bold: true }), r)
+    if (c.gone.degraded) x = text(frame, x, r.y, " · may come back", ink(frame, { fg: "dim" }), r)
+    x += 2
+  }
+  // In a mode its keys are the only way on, so they fit first and the toast
+  // takes what is left (review-4 P20). Otherwise the toast keeps up to half.
+  const msgFull = widthOf(msg)
+  const room = Math.max(0, end - x)
+  const reserve = msgFull === 0 ? 0 : c.mode ? 0 : Math.min(msgFull, Math.floor(r.columns / 2), room) + 2
+  const hints = fitHints(c.hints, room - reserve)
+  for (const h of hints) {
     const keys = h.keys[0] ?? ""
     x = text(frame, x, r.y, ` ${keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), r)
     x = text(frame, x, r.y, h.label ? ` ${h.label}  ` : " ", ink(frame, { fg: "dim" }), r)
   }
-  if (msgW > 0) text(frame, r.x + r.columns - 1 - msgW, r.y, truncate(msg, msgW), ink(frame, { fg: role }), r)
+  const msgW = Math.min(msgFull, Math.floor(r.columns / 2), end - x - 1)
+  // a toast cut to a stub says nothing: below 8 columns it waits for room
+  if (msgW >= Math.min(8, msgFull)) text(frame, end - msgW, r.y, truncate(msg, msgW), ink(frame, { fg: role }), r)
 }
 
 const hintWidth = (h: HelpEntry): number => widthOf(h.keys[0] ?? "") + 2 + (h.label ? widthOf(h.label) + 3 : 1)

@@ -2,7 +2,7 @@
 // the code around it.
 import { basename } from "node:path"
 import { type Frame, type Rect, text, widthOf, wrap } from "tui"
-import type { Session } from "../../core/types.ts"
+import { isDegraded, type Session } from "../../core/types.ts"
 import type { FirstScreen } from "../flows/first_minute.ts"
 import { comparedCopies, selectedRow, threadNotes, type ViewState } from "../state.ts"
 import { areaColor, identity, ink, markColor, mix, onColor, palette, type Role } from "../theme/roles.ts"
@@ -132,9 +132,14 @@ export function ago(iso: string, now: number): string {
 function drawGoneThread(frame: Frame, box: Rect, c: DetailContext, t: { findingId: string; index: number }): void {
   const end = box.y + box.rows
   let y = box.y
-  const hx = text(frame, box.x, y, " ✓ fixed ", ink(frame, { fg: "good", bg: mix(palette.surface, palette.good, 0.2), bold: true }), box)
+  const degradedRun = c.session.result ? isDegraded(c.session.result) : false
+  const [chip, tone] = degradedRun ? [" ? missing ", "warn" as const] : [" ✓ fixed ", "good" as const]
+  const hx = text(frame, box.x, y, chip, ink(frame, { fg: tone, bg: mix(palette.surface, palette[tone], 0.2), bold: true }), box)
   text(frame, hx + 1, y++, fit(goneName(c.session, c.view, t.findingId), box.columns - (hx - box.x) - 1), ink(frame, { fg: "text", bold: true }), box)
-  text(frame, box.x, y++, "fallow no longer reports this finding; its comments stay.", ink(frame, { fg: "dim" }), box)
+  const why = degradedRun
+    ? "missing from this run, which was incomplete: it may come back."
+    : "fallow no longer reports this finding; its comments stay."
+  for (const line of wrap(why, Math.max(8, box.columns))) text(frame, box.x, y++, line, ink(frame, { fg: degradedRun ? "warn" : "dim" }), box)
   y++
   drawThread(frame, box, y, end, { notes: threadNotes(c.session, c.view, t.findingId), now: c.now, selected: t.index })
 }
@@ -167,7 +172,7 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
     const summary = goneSummary(c.session, c.view)
     if (summary && y + 1 < end) {
       y++
-      const x = text(frame, box.x, y, summary.text, ink(frame, { fg: summary.open ? "warn" : "good", bold: true }), box)
+      const x = text(frame, box.x, y, summary.text, ink(frame, { fg: summary.open > 0 ? "warn" : "good", bold: true }), box)
       text(frame, x, y++, " · t reads them", ink(frame, { fg: "dim" }), box)
     }
     // with nothing to show, fallow's warnings say why the list may be short
