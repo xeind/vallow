@@ -1244,6 +1244,18 @@ test("review-4 E3: x on a note without replies deletes at once, and u in the thr
   assert.deepEqual(h.ctx.store.get().notes.map((n) => n.id), ["user-1", "user-2"])
 })
 
+test("review-5 P22: when the first result leaves the focused panel empty, the view starts on the first panel with findings", async () => {
+  const h = await harness()
+  h.ctx.store = createStore(h.root, "fake")
+  const stop = followFocus(h.ctx)
+  h.ctx.store.dispatch({ type: "run-finished", at: 1, result: { engineVersion: "1", elapsedMs: 1, findings: [complexity("knot")] } })
+  assert.equal(h.ctx.view.panel, "health", "Dead Code and Dupes are empty")
+  await h.press("1")
+  h.ctx.store.dispatch({ type: "run-finished", at: 2, result: { engineVersion: "1", elapsedMs: 1, findings: [complexity("knot")] } })
+  assert.equal(h.ctx.view.panel, "dead-code", "a later run leaves the user's choice alone")
+  stop()
+})
+
 test("thread mode is modal: list keys do not move the list behind it", async () => {
   const h = await harness()
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))
