@@ -13,7 +13,7 @@ import { parseAudit } from "./engines/audit.ts"
 import { type FallowEngine, fallowEngine, parseReport } from "./engines/fallow.ts"
 import { serveAgentMcp } from "./session/agent.ts"
 import { startSessionServer } from "./session/server.ts"
-import { runVallow } from "./ui/app.ts"
+import { runVallow, wiredDeps } from "./ui/app.ts"
 
 const USAGE = `Usage: vallow [--root DIR] [--base [REF]] [--fallow CMD] [--input REPORT.json] [-- fallow args]
 
@@ -89,9 +89,9 @@ async function main(argv: string[]): Promise<number> {
   const server = await startSessionServer({ store, engine, args: o.args })
   let code = 1
   try {
-    // A sends the open comments to one of the user's agent panes; the server builds the prompt with its own id
-    const agents = { list: () => server.agents.list(), send: (block: string, prompt: string) => server.agents.send(block, prompt), prompt: () => server.agents.prompt() }
-    code = await runVallow({ store, engine, args: o.args, delegate: (ids) => server.delegate(ids), agents })
+    // a saved report (--input) may not match a project on disk: no fix preview there
+    const wired = wiredDeps({ server, root, ...(o.input ? {} : { fixPreview: (r, opts) => fallow.fixPreview(r, opts) }) })
+    code = await runVallow({ store, engine, args: o.args, ...wired })
   } finally {
     stopSaving()
     await server.close()
