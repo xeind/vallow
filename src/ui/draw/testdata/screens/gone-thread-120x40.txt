@@ -1,0 +1,40 @@
+ ◆ vallow  src/ui/draw/testdata/project                              ✓ 7 findings · 100 ms    ▲ 1 fixed    fallow 3.3.0
+╭─ 1 Dead Code  0 ─────────────────────────────────────────╮╭─ Detail ─────────────────────────────────────────────────╮
+│                                                          ││  ✓ fixed  @astrojs/mdx                                   │
+│ ✓ no findings                                            ││ fallow no longer reports this finding; its comments stay │
+│                                                          ││                                                          │
+│                                                          ││ ✓ ✎ you  9m ago · resolved                               │
+│                                                          ││ │ Is this used by the docs?                              │
+│                                                          ││▌  ↳ ◆ agent  3m ago                                      │
+│                                                          ││   │ No; I moved it to devDependencies.                   │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭─ 2 Dupes  2 ─────────────────────────────────────────────╮│                                                          │
+│  Clones 2                                                ││                                                          │
+│ 1   ▸ PullQuoteCard.tsx:51 ↔ HeroSection.… ×2 · 47 lines ││                                                          │
+│ 2   ▸ Footer.astro:99 ↔ design.astro:131   ×2 · 24 lines ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭─ 3 Health  5 ────────────────────────────────────────────╮│                                                          │
+│  Complex Functions 2  Hotspots 2  Refactor Targets 1     ││                                                          │
+│ 1 ● updateEntry                      public/edge-glow.js ││                                                          │
+│ 2 ● ProjectGrid                        …/ProjectGrid.tsx ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+  thread   r  reply   R  reopen   esc  back to the list   ?  help   q  quit          agent replied on @astrojs/mdx · ]n

@@ -10,7 +10,7 @@ import { type Composer, PANELS, type Toast, type ViewState } from "../state.ts"
 import { ink, paintGround } from "../theme/roles.ts"
 import { drawHeader, drawHelp, drawStatus } from "./chrome.ts"
 import { type ComposerBox, drawChooser, drawComposer, drawMenu } from "./chooser.ts"
-import { rememberDelegated } from "./delegation.ts"
+import { rememberTracked } from "./delegation.ts"
 import { type DetailContext, drawDetail } from "./detail.ts"
 import { drawNotes } from "./notes.ts"
 import { drawAreaPanel, selectedRowRect } from "./list.ts"
@@ -150,7 +150,7 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
   }
   drawHeader(frame, l.header, { session, motion: c.motion, now: c.now, watching: v.watching, introducedOnly: v.introducedOnly })
   const flash = c.motion.flash.at(frame)
-  rememberDelegated(session)
+  rememberTracked(session)
   const stacked = l.bucket === "narrow"
   for (const p of PANELS) {
     if (stacked && p !== v.panel) continue
