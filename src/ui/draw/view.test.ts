@@ -589,6 +589,8 @@ test("A opens the picker with the user's agent panes and the open count, and ent
   assert.ok(t.find("Send 2 open comments to"))
   assert.ok(t.find("agy · vallow-review"), "the pane the fake list found")
   assert.ok(t.find("copy prompt"))
+  // A first send starts on copy prompt, never on a pane (review-3 D2); k picks the pane.
+  await press("k")
   await press("enter")
   assert.deepEqual(sent, [{ block: "block:agy-1", prompt: "answer my comments" }])
 })

@@ -20,11 +20,11 @@ import {
   type Command,
   type Ctx,
 } from "./commands.ts"
-import { loadState, statePath } from "../config/state.ts"
+import { loadState, statePath, updateState } from "../config/state.ts"
 import { diffLaunch } from "./flows/diff.ts"
 import { startView } from "./flows/remember.ts"
 import { editorLaunch } from "./flows/editor.ts"
-import { comparedCopies, initialView, rowsOf, selectedNote, selectedRow, type ViewState } from "./state.ts"
+import { comparedCopies, initialView, rowsOf, selectedNote, selectedRow, type AgentPane, type ViewState } from "./state.ts"
 
 const suppressLine = (rule: string) => ({
   type: "suppress-line", autoFixable: false, description: "suppress", comment: `// fallow-ignore-next-line ${rule}`,
@@ -1053,7 +1053,7 @@ test("thread mode is modal: list keys do not move the list behind it", async () 
   assert.equal(h.runs, 0, "s did not suppress")
 })
 
-function fakeAgents(panes: Array<{ block: string; agent: string; label: string }>) {
+function fakeAgents(panes: AgentPane[]) {
   const sent: Array<{ block: string; prompt: string }> = []
   return {
     sent,
@@ -1077,12 +1077,51 @@ test("A lists the agent panes, sends the prompt to the picked one and remembers 
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))
   await h.press("A")
   assert.deepEqual(h.ctx.view.agentPicker.entries.map((e) => e.kind), ["pane", "pane", "copy"])
-  await h.press("j", "enter")
+  assert.equal(h.ctx.view.agentPicker.index, 2, "a first send starts on copy, not on a pane")
+  await h.press("A")
+  assert.equal(f.sent.length, 0, "a first A A sends nothing")
+  await h.press("k", "enter")
   assert.deepEqual(f.sent, [{ block: "block:agy", prompt: "answer 1 notes" }])
   assert.equal(h.ctx.view.toasts.at(-1)?.text, "sent 1 open comment to agy · agy: review")
   assert.equal(loadState(h.ctx.statePath).agentPanes?.[h.root], "block:agy")
   await h.press("A", "A")
   assert.equal(f.sent.at(-1)?.block, "block:agy", "the picker starts on the remembered pane")
+})
+
+test("review-3 D2: this project's panes list first, working sessions are marked, a first send starts on new pi", async () => {
+  const h = await harness()
+  h.ctx.delegate = async () => ({ pane: "block:new" })
+  h.ctx.agents = fakeAgents([
+    { block: "block:1", agent: "pi", label: "v2-review", cwd: "/elsewhere" },
+    { block: "block:2", agent: "pi", label: "pi", cwd: "/elsewhere", busy: true },
+    { block: "block:3", agent: "agy", label: "vallow", cwd: h.root },
+  ]).agents
+  h.ctx.store.dispatch(note("user-1", "alpha", "user"))
+  await h.press("A")
+  const p = h.ctx.view.agentPicker
+  assert.deepEqual(p.entries.map((e) => [e.label, e.detail]), [
+    ["vallow", "agy · this project"],
+    ["v2-review", "pi · working"],
+    ["pi", "pi · working"],
+    ["new pi beside vallow", "new"],
+    ["copy prompt", "copy"],
+  ])
+  assert.equal(p.entries[p.index]?.kind, "new-pi")
+})
+
+test("review-3 D5: a pane with an unsent draft is marked, never sent to, and never the start", async () => {
+  const h = await harness()
+  const f = fakeAgents([{ block: "block:agy", agent: "agy", label: "agy", draft: true }])
+  h.ctx.agents = f.agents
+  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  updateState(h.ctx.statePath, (s) => ({ ...s, agentPanes: { [h.root]: "block:agy" } }))
+  h.ctx.store.dispatch(note("user-1", "alpha", "user"))
+  await h.press("A")
+  assert.equal(h.ctx.view.agentPicker.entries[0]?.detail, "agy · unsent draft")
+  assert.equal(h.ctx.view.agentPicker.entries[h.ctx.view.agentPicker.index]?.kind, "copy", "the remembered pane has a draft")
+  await h.press("A", "k", "enter")
+  assert.equal(f.sent.length, 0)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "agy has an unsent draft: send or clear it there, then A")
 })
 
 test("A outside Rex offers to copy the prompt; a send that fails says so", async () => {
@@ -1095,7 +1134,7 @@ test("A outside Rex offers to copy the prompt; a send that fails says so", async
     ...fakeAgents([{ block: "block:gone", agent: "pi", label: "pi" }]).agents,
     send: async () => Promise.reject(new Error("no such block")),
   }
-  await h.press("A", "enter")
+  await h.press("A", "k", "enter")
   assert.equal(h.ctx.view.toasts.at(-1)?.text, "send to pi: no such block")
   assert.equal(h.ctx.view.toasts.at(-1)?.tone, "error")
 })

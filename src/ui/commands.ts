@@ -418,7 +418,14 @@ function toggleResolved(ctx: Ctx): void {
 
 const hasOpenComments = (ctx: Ctx) => openUserThreads(ctx.store.get()).length > 0
 
-/** A: the picker opens at once; agent panes join it when agent-api has listed them. */
+function paneDetail(p: AgentPane, here: boolean): string {
+  if (p.draft) return `${p.agent} · unsent draft`
+  // v2-* panes are the user's own working sessions (review-3 D2).
+  if (p.busy || p.label.startsWith("v2-")) return `${p.agent} · working`
+  return here ? `${p.agent} · this project` : p.agent
+}
+
+/** A: opens at once, panes join when listed. It never starts on a pane it was not sent to before (review-3 D2). */
 function openAgents(ctx: Ctx): Promise<void> | void {
   const agents = ctx.agents
   if (!agents) return
@@ -434,9 +441,15 @@ function openAgents(ctx: Ctx): Promise<void> | void {
     .catch(() => [])
     .then((panes) => {
       if (ctx.view.overlay !== "agents") return
-      const entries: AgentEntry[] = [...panes.map((p) => ({ kind: "pane" as const, ...p, detail: p.agent })), ...fixed]
-      const index = Math.max(0, entries.findIndex((e) => e.kind === "pane" && e.block === remembered))
-      update(ctx, (v) => ({ ...v, agentPicker: { index, entries, loading: false } }))
+      const inProject = (p: AgentPane) => p.cwd !== undefined && (p.cwd === root || p.cwd.startsWith(`${root}/`))
+      const ordered = [...panes.filter(inProject), ...panes.filter((p) => !inProject(p))]
+      const entries: AgentEntry[] = [...ordered.map((p) => ({ kind: "pane" as const, ...p, detail: paneDetail(p, inProject(p)) })), ...fixed]
+      const last = entries.findIndex((e) => e.kind === "pane" && e.block === remembered && !e.draft)
+      const index = last >= 0 ? last : entries.findIndex((e) => e.kind !== "pane")
+      update(ctx, (v) => ({
+        ...v,
+        agentPicker: { index, entries, loading: false, ...(last >= 0 && remembered ? { remembered } : {}) },
+      }))
     })
 }
 
@@ -459,6 +472,8 @@ async function sendComments(ctx: Ctx): Promise<void> {
     return toast(ctx, `copied the prompt for ${what}`)
   }
   if (entry.kind === "new-pi") return delegateFindings(ctx, [...new Set(open.map((n) => n.findingId))])
+  // Sent text joins whatever the agent's input holds; the user's draft is theirs (review-3 D5).
+  if (entry.draft) return toast(ctx, `${entry.label} has an unsent draft: send or clear it there, then A`, "error")
   try {
     await agents.send(entry.block, agents.prompt(s))
   } catch (e) {
@@ -881,7 +896,8 @@ export const commands: readonly Command[] = [
   { id: "composer.cancel", agent: "safe", keys: ["escape"], label: "close, keep draft", group: "Finding", modes: ["composer"], footer: 3, enabled: always, run: keepDraft },
   { id: "agents.down", agent: "safe", keys: ["j", "down"], label: "next", group: "Finding", modes: ["agents"], enabled: always, run: (c) => stepAgent(c, 1) },
   { id: "agents.up", agent: "safe", keys: ["k", "up"], label: "previous", group: "Finding", modes: ["agents"], enabled: always, run: (c) => stepAgent(c, -1) },
-  { id: "agents.send", agent: { refused: "sends the user's comments to an agent" }, keys: ["enter", "A"], label: "send", group: "Finding", modes: ["agents"], footer: 1, enabled: (c) => !c.view.agentPicker.loading && c.view.agentPicker.entries.length > 0, run: sendComments },
+  { id: "agents.send", agent: { refused: "sends the user's comments to an agent" }, keys: ["enter"], label: "send", group: "Finding", modes: ["agents"], footer: 1, enabled: (c) => !c.view.agentPicker.loading && c.view.agentPicker.entries.length > 0, run: sendComments },
+  { id: "agents.again", agent: { refused: "sends the user's comments to an agent" }, keys: ["A"], label: "send to the same pane again", group: "Finding", modes: ["agents"], enabled: (c) => { const p = c.view.agentPicker; const e = p.entries[p.index]; return !p.loading && e?.kind === "pane" && e.block === p.remembered }, run: sendComments },
   { id: "agents.close", agent: "safe", keys: ["escape"], label: "close", group: "Finding", modes: ["agents"], footer: 2, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
 
   // The action menu: its keys only, and any other key closes it (handleKey).

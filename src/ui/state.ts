@@ -45,6 +45,12 @@ export interface AgentPane {
   block: string
   agent: string
   label: string
+  /** The pane's working directory: panes in this project list first. */
+  cwd?: string
+  /** The agent is mid-task, as Rex reports it. */
+  busy?: boolean
+  /** Its input line holds text the user has not sent; Vallow never sends into it. */
+  draft?: boolean
 }
 
 /** One row of the A picker: `label` and the dim `detail` are what ui draws. */
@@ -117,7 +123,7 @@ export interface ViewState {
   /** Thread mode: keys act on the notes of this finding; index into threadNotes(). */
   thread?: { findingId: string; index: number }
   /** The A picker; loading until agent-api has listed the panes. */
-  agentPicker: { index: number; entries: readonly AgentEntry[]; loading: boolean }
+  agentPicker: { index: number; entries: readonly AgentEntry[]; loading: boolean; remembered?: string }
   /** The ignore overlay: the scopes that fit the finding; loading while the config is read. */
   ignorePicker: { findingId: string; options: readonly IgnoreOption[]; index: number; loading: boolean }
 }
