@@ -523,7 +523,7 @@ test("the theme picker's title names the theme config.json sets", async () => {
 
 const ago = (min: number) => new Date(T0 + 1000 - min * 60_000).toISOString()
 
-/** Two threads on the clone (one answered, one resolved) and an open comment on the first Dead Code finding. */
+/** Two threads on the clone (one answered, one resolved), and an open comment on `deadId` when given. */
 function withThreads(store: Store, deadId: string): void {
   const add = (id: string, author: "user" | "agent", findingId: string, body: string, min: number, replyTo?: string) =>
     store.dispatch({ type: "note-added", note: { id, author, findingId, body, createdAt: ago(min), ...(replyTo ? { replyTo } : {}) } })
@@ -531,7 +531,7 @@ function withThreads(store: Store, deadId: string): void {
   add("c2", "agent", CLONE, "HeroSection's copy adds an aria-label; I will keep that one.", 10, "c1")
   add("c3", "user", CLONE, "Rename the prop too.", 60)
   store.dispatch({ type: "note-resolved", noteId: "c3", at: ago(5) })
-  add("c4", "user", deadId, "Is this really unused? The docs build imports it.", 2)
+  if (deadId) add("c4", "user", deadId, "Is this really unused? The docs build imports it.", 2)
 }
 
 test("200×60: threads nest replies, a resolved one draws dim with ✓, rows show ✎N and ◆N, the status counts open comments", async () => {
@@ -666,4 +666,38 @@ test("a reply from a named agent says its name in the thread and the toast; an u
   store.dispatch({ type: "note-added", note: { id: "g2", author: "agent", findingId: CLONE, body: "Done.", createdAt: ago(0), replyTo: "u1" } })
   await press()
   assert.ok(t.find("↳ ◆ agent"), "no name: agent")
+})
+
+for (const degraded of [false, true]) {
+  test(`answers on a finding that left a ${degraded ? "degraded" : "clean"} run: the status line names them under any selection`, async () => {
+    const base = report()
+    const dead = base.findings.find((f) => f.type === "dead-code")
+    assert.ok(dead)
+    const { store, t, press, v } = setup(120, 40, base)
+    store.dispatch({ type: "note-added", note: { id: "q1", author: "user", findingId: dead.id, body: "Is this used by the docs?", createdAt: ago(9) } })
+    store.dispatch({ type: "note-added", note: { id: "a1", author: "agent", agentName: "agy", findingId: dead.id, body: "No; moved it.", createdAt: ago(3), replyTo: "q1" } })
+    store.dispatch({ type: "note-resolved", noteId: "q1", at: ago(2) })
+    await press()
+    const diagnostics = degraded ? [{ code: "node-modules-missing", message: "node_modules missing", degradesAnalysis: true }] : []
+    store.dispatch({ type: "run-started", at: T0 + 2000 })
+    store.dispatch({ type: "run-finished", at: T0 + 2100, result: { ...base, diagnostics, findings: base.findings.filter((f) => f.id !== dead.id) } })
+    await press("2") // Dupes: a row is selected
+    const status = t.screen().at(-1) ?? ""
+    assert.match(status, /✓ 1 answered/, status)
+    assert.equal(/may come back/.test(status), degraded, status)
+    v.ctx.setView({ ...v.ctx.view, thread: { findingId: dead.id, index: 1 } })
+    await press()
+    assert.ok(t.find(degraded ? " ? missing  @astrojs/mdx" : " ✓ fixed  @astrojs/mdx"))
+    assert.ok(t.find("↳ ◆ agy"))
+  })
+}
+
+test("in a mode, its keys keep their place and a long toast is cut first", async () => {
+  const start = { ...initialView(), panel: "dupes" as const, thread: { findingId: CLONE, index: 0 } }
+  const { store, t, press } = setup(120, 24, report(), ROOT, { start })
+  withThreads(store, "")
+  await press()
+  const status = t.screen().at(-1) ?? ""
+  for (const want of [" r  reply ", " R  ", " esc  back to the list ", " ?  help "]) assert.ok(status.includes(want), `${want} in ${status}`)
+  assert.match(status, /agent replied on .*…$/, "the toast is cut to what is left")
 })

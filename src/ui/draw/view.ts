@@ -14,7 +14,7 @@ import { rememberTracked } from "./delegation.ts"
 import { type DetailContext, drawDetail } from "./detail.ts"
 import { drawNotes } from "./notes.ts"
 import { drawAreaPanel, selectedRowRect } from "./list.ts"
-import { authorOf } from "./thread.ts"
+import { authorOf, goneSummary } from "./thread.ts"
 import { cloneNames, show } from "./model.ts"
 
 // a mode without its own word shows its name, so a new mode still says where keys go
@@ -56,6 +56,11 @@ export interface ViewContext {
   themes?: { name: string; kind?: string }[]
   /** The empty or error state to show in the Detail pane (ux's firstScreen). */
   first?: DetailContext["first"]
+}
+
+const gone = (s: Session, v: ViewState) => {
+  const g = goneSummary(s, v)
+  return g ? { gone: g } : {}
 }
 
 /** The hint's keys first, then the footer's, each command once. */
@@ -169,7 +174,7 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
   if (l.notes) drawNotes(frame, l.notes, { session, view: v, now: c.now })
   const mode = modeOf(v)
   const hints = c.hint && mode === "normal" ? withHint(c.hint, c.footer) : c.footer
-  drawStatus(frame, l.status, { session, hints, toast: liveToast(v.toasts, c.now), open: openUserThreads(session).length, mode: v.keyPrefix ? `${v.keyPrefix}…` : badgeOf(mode) })
+  drawStatus(frame, l.status, { session, hints, toast: liveToast(v.toasts, c.now), open: openUserThreads(session).length, ...gone(session, v), mode: v.keyPrefix ? `${v.keyPrefix}…` : badgeOf(mode) })
   const enter = c.motion.overlay.at(frame)
   if (v.overlay === "help") drawHelp(frame, c.help, v.helpScroll, enter)
   if (v.overlay === "menu") {
