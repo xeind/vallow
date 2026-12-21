@@ -67,8 +67,11 @@ export interface Toast {
   at: number
 }
 
-/** What u undoes: a suppression comment, or an ignore entry in the fallow config. */
-export type Suppression = ({ kind: "comment" } & SuppressEdit) | { kind: "config"; findingId: string; summary: string; edit: FileEdit }
+/** What u undoes: a suppression comment, an ignore entry in the fallow config, or deleted notes. */
+export type Undoable =
+  | ({ kind: "comment" } & SuppressEdit)
+  | { kind: "config"; findingId: string; summary: string; edit: FileEdit }
+  | { kind: "notes"; notes: readonly Note[] }
 
 /** A suppression comment Vallow inserted, kept so u can take it out again. */
 export interface SuppressEdit {
@@ -100,8 +103,10 @@ export interface ViewState {
   palette: { query: string; index: number }
   /** Newest last. */
   toasts: readonly Toast[]
-  /** Suppressions and config ignores this session wrote, newest last. */
-  suppressed: readonly Suppression[]
+  /** What u can take back, newest last. */
+  undo: readonly Undoable[]
+  /** x on a thread with replies waits here for y. */
+  confirmDelete?: string
   /** Re-run when a file under the root changes. */
   watching: boolean
   /** Draw notes an agent wrote; the user's own notes always show. */
@@ -139,7 +144,7 @@ export function initialView(): ViewState {
     previewScroll: 0,
     filter: { text: "", editing: false },
     toasts: [],
-    suppressed: [],
+    undo: [],
     watching: false,
     agentNotesShown: true,
     introducedOnly: true,
