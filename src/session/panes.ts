@@ -83,8 +83,8 @@ function isRule(line: string): boolean {
  * The text in an agent's input box on a captured screen: "" when empty,
  * undefined when no box is found. pi and agy draw the input between two
  * full-width rules (measured 2026-12-21); Claude Code draws a box or rules
- * (inferred). Border bars and a leading prompt sign are not text. A
- * placeholder hint reads as a draft, which errs on the side of not sending.
+ * (inferred). Border bars and a leading prompt sign are not text. Pass
+ * the screen through visibleText first, so a dim placeholder is not text.
  */
 export function inputDraft(screen: string): string | undefined {
   const lines = screen.replace(/\s+$/, "").split("\n")
@@ -99,8 +99,49 @@ export function inputDraft(screen: string): string | undefined {
     .join("\n")
 }
 
+/**
+ * A styled capture (`rex capture --format vt`) as plain text, without the
+ * text drawn faint (SGR 2): agents draw their input placeholder that way,
+ * as Claude Code's `Try "refactor <filepath>"` (measured 2026-12-21),
+ * while typed text is plain. A cursor-forward (CSI n C) reads as n spaces.
+ */
+export function visibleText(vt: string): string {
+  let out = ""
+  let faint = false
+  for (let i = 0; i < vt.length; i++) {
+    const c = vt[i]
+    if (c === "\x1b" && vt[i + 1] === "[") {
+      let j = i + 2
+      while (j < vt.length && !/[@-~]/.test(vt[j] ?? "")) j++
+      const params = vt.slice(i + 2, j)
+      const final = vt[j]
+      if (final === "m") {
+        const ps = (params === "" ? "0" : params).split(/[;:]/)
+        for (let k = 0; k < ps.length; k++) {
+          const p = ps[k]
+          if (p === "38" || p === "48" || p === "58") {
+            // a colour: 38;5;n or 38;2;r;g;b, whose numbers are not attributes
+            k += ps[k + 1] === "5" ? 2 : ps[k + 1] === "2" ? 4 : 1
+          } else if (p === "0" || p === "" || p === "22") faint = false
+          else if (p === "2") faint = true
+        }
+      } else if (final === "C" && !faint) {
+        out += " ".repeat(Number(params) || 1)
+      }
+      i = j
+    } else if (c === "\x1b") {
+      i++ // a two-byte escape
+    } else if (c === "\r") {
+      continue
+    } else if (c === "\n" || !faint) {
+      out += c
+    }
+  }
+  return out
+}
+
 async function readInput(block: string, run: Runner): Promise<{ state: InputState; draft: string }> {
-  const draft = inputDraft(await run(["rex", "capture", "-b", block, "--trim"]).catch(() => ""))
+  const draft = inputDraft(visibleText(await run(["rex", "capture", "-b", block, "--format", "vt"]).catch(() => "")))
   if (draft === undefined) return { state: "unknown", draft: "" }
   return { state: draft === "" ? "empty" : "draft", draft }
 }

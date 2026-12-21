@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { createStore } from "../core/store.ts"
 import type { Engine } from "../core/types.ts"
-import { agentOf, callerAgent, commentsPrompt, inputDraft, statusOf } from "./panes.ts"
+import { agentOf, callerAgent, commentsPrompt, inputDraft, statusOf, visibleText } from "./panes.ts"
 import { startSessionServer } from "./server.ts"
 
 /** `rex block call process` replies, measured 2026-12-21 (pi, agy) and inferred (claude). */
@@ -135,6 +135,17 @@ test("send refuses a pane with an unsent draft or an input line it cannot find, 
   await assert.rejects(s.agents.send("block:drafty", "hi"), { message: 'agy has an unsent draft ("be the mi"); send or clear it there first' })
   await assert.rejects(s.agents.send("block:blank", "hi"), { message: "cannot find codex's input line; use copy prompt instead" })
   assert.deepEqual(rex.log().filter((a) => a[1] === "send" || a[1] === "send-key"), [])
+})
+
+test("a faint placeholder is not a draft; typed text and truecolour rules are kept", () => {
+  // Claude Code 2026-12-21, from rex capture --format vt: rules in a truecolour
+  // (38;2;…, whose 2 is not faint), the placeholder in SGR 2, a cursor-forward as a space.
+  const rule = "\x1b[38;2;136;136;136m" + "─".repeat(40) + "\x1b[0m\r\n"
+  const box = (input: string) => rule + input + "\r\n" + rule
+  const placeholder = box("❯ \x1b[0m\x1b[2mTry\x1b[1C\"refactor\x1b[1C<filepath>\"\x1b[0m")
+  assert.equal(inputDraft(visibleText(placeholder)), "")
+  assert.equal(inputDraft(visibleText(box("❯ my\x1b[1Cdraft"))), "my draft")
+  assert.equal(visibleText("a\x1b[2mb\x1b[22mc\x1b[2;38;5;8md\x1b[mE"), "acE")
 })
 
 test("inputDraft reads the box between the last two rules", () => {
