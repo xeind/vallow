@@ -43,3 +43,17 @@ export function writeConfigEdit(root: string, edit: FileEdit): void {
 export function revertConfigEdit(root: string, edit: FileEdit): void {
   swap(root, edit, edit.after, edit.before)
 }
+
+/** Writes every edit, or none: each file must still hold `before`. */
+export function writeEdits(root: string, edits: readonly FileEdit[]): void {
+  const stale = edits.find((e) => current(join(root, e.path)) !== e.before)
+  if (stale) throw new Error(`${stale.path} changed since the preview; try again`)
+  for (const e of edits) swap(root, e, e.before, e.after)
+}
+
+/** Takes back writeEdits, last file first. */
+export function revertEdits(root: string, edits: readonly FileEdit[]): void {
+  const stale = edits.find((e) => current(join(root, e.path)) !== e.after)
+  if (stale) throw new Error(`${stale.path} changed since; not undone`)
+  for (const e of [...edits].reverse()) swap(root, e, e.after, e.before)
+}

@@ -8,16 +8,16 @@ import type { Key } from "tui"
 import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
 import { rerun } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
-import { isDegraded, panelOf, type Engine, type Location, type Note, type Panel, type Session } from "../core/types.ts"
+import { isDegraded, panelOf, type Engine, type Finding, type Location, type Note, type Panel, type Session } from "../core/types.ts"
 import { runCommand as runProcess, splitBlockId, type Launch, type Runner } from "../session/delegate.ts"
 import { diffLaunch } from "./flows/diff.ts"
 import { loadState, updateState } from "../config/state.ts"
 import { rememberView } from "./flows/remember.ts"
 import { editorLaunch, type EditorLaunch } from "./flows/editor.ts"
 import { suppressEdit } from "../engines/suppress.ts"
-import { removeSuppression, revertConfigEdit, writeConfigEdit, writeSuppression } from "./flows/suppress.ts"
+import { removeSuppression, revertConfigEdit, revertEdits, writeConfigEdit, writeEdits, writeSuppression } from "./flows/suppress.ts"
 import { ignoreEdit, readConfig } from "../engines/ignore.ts"
-import type { IgnoreScope } from "../engines/types.ts"
+import type { FixPreview, IgnoreScope } from "../engines/types.ts"
 import { watchTree } from "./flows/watch.ts"
 import { isText, keyLabel, matchesKey, steps } from "./keys.ts"
 import {
@@ -90,12 +90,14 @@ export interface Ctx {
     send(block: string, prompt: string): Promise<void>
     prompt(session: Session): string
   }
+  /** engine's fixPreview on this root, given the last result's findings; the menu's x is off without it. */
+  fixPreview?: (findings: readonly Finding[]) => Promise<FixPreview>
   /** Runs an editor, diff or pager; `launch` when absent. Tests record the command instead. */
   launch?: (l: EditorLaunch, cwd: string) => Promise<Error | undefined>
 }
 
 /** Where keys go: an open filter, overlay or menu takes them before the panels. */
-export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes" | "composer" | "agents" | "thread" | "ignore" | "confirm"
+export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes" | "composer" | "agents" | "thread" | "ignore" | "confirm" | "fix"
 
 export type CommandGroup = "Panels" | "Move" | "Finding" | "View" | "App"
 
@@ -124,6 +126,7 @@ export function modeOf(v: ViewState): Mode {
   if (v.overlay === "composer") return "composer"
   if (v.overlay === "agents") return "agents"
   if (v.overlay === "ignore") return "ignore"
+  if (v.overlay === "fix") return "fix"
   if (v.thread) return "thread"
   return "normal"
 }
@@ -610,14 +613,56 @@ async function undoLast(ctx: Ctx): Promise<void> {
   const root = ctx.store.get().root
   try {
     if (last.kind === "comment") removeSuppression(last)
-    else revertConfigEdit(root, last.edit)
+    else if (last.kind === "config") revertConfigEdit(root, last.edit)
+    else revertEdits(root, last.edits)
   } catch (e) {
     return toast(ctx, `undo: ${e instanceof Error ? e.message : String(e)}`, "error")
   }
-  ctx.store.dispatch({ type: "unsuppressed", findingId: last.findingId })
+  if (last.kind !== "files") ctx.store.dispatch({ type: "unsuppressed", findingId: last.findingId })
   update(ctx, (v) => ({ ...v, undo: v.undo.slice(0, -1) }))
   const lead = last.kind === "comment" ? `removed suppression at ${relative(root, last.path)}:${last.line}` : `undid: ${last.summary}`
   await runEngine(ctx, lead)
+}
+
+/** Menu x: fallow's own fix for the finding, previewed on a copy of the project (review-4 P21). */
+async function openFix(ctx: Ctx): Promise<void> {
+  const f = selectedRow(ctx.store.get(), ctx.view)?.finding
+  if (!f || !ctx.fixPreview) return
+  update(ctx, (v) => ({ ...v, overlay: "fix", fix: { findingId: f.id, loading: true, plans: [], edits: [], others: 0 } }))
+  let preview: FixPreview
+  try {
+    preview = await ctx.fixPreview(ctx.store.get().result?.findings ?? [])
+  } catch (e) {
+    update(ctx, (v) => ({ ...v, overlay: undefined }))
+    return toast(ctx, `fix: ${e instanceof Error ? e.message : String(e)}`, "error")
+  }
+  if (ctx.view.overlay !== "fix" || ctx.view.fix.findingId !== f.id) return
+  const mine = preview.plans.filter((p) => p.findingId === f.id)
+  const plans = mine.filter((p) => p.status === "planned")
+  const paths = new Set(plans.map((p) => p.at.path))
+  const edits = preview.files.filter((e) => paths.has(e.path))
+  if (plans.length === 0 || edits.length === 0) {
+    update(ctx, (v) => ({ ...v, overlay: undefined }))
+    const why = mine.find((p) => p.skipReason)?.skipReason
+    return toast(ctx, `fix: fallow has no fix for this finding${why ? ` (${why})` : ""}`, "error")
+  }
+  const others = preview.plans.filter((p) => p.status === "planned" && p.findingId !== f.id && paths.has(p.at.path)).length
+  update(ctx, (v) => ({ ...v, fix: { findingId: f.id, loading: false, plans, edits, others } }))
+}
+
+async function writeFix(ctx: Ctx): Promise<void> {
+  const { plans, edits, others } = ctx.view.fix
+  update(ctx, (v) => ({ ...v, overlay: undefined }))
+  const root = ctx.store.get().root
+  try {
+    writeEdits(root, edits)
+  } catch (e) {
+    return toast(ctx, `fix: ${e instanceof Error ? e.message : String(e)}`, "error")
+  }
+  const what = plans.map((p) => `${p.type.replace(/_/g, " ")}${p.name ? ` ${p.name}` : ""}`).join(", ")
+  const summary = `${what}${others > 0 ? ` and ${others} more in the same file${edits.length > 1 ? "s" : ""}` : ""}`
+  update(ctx, (v) => ({ ...v, undo: [...v.undo, { kind: "files", summary, edits }] }))
+  await runEngine(ctx, `fallow fixed: ${summary} · u undo`)
 }
 
 const IGNORE_SCOPES: readonly IgnoreScope[] = ["export", "file", "dependency"]
@@ -972,6 +1017,9 @@ export const commands: readonly Command[] = [
   { id: "menu.suppress", agent: { refused: "writes a source file" }, keys: ["s"], label: "suppress", group: "Finding", modes: ["menu"], footer: 1, enabled: always, run: (c) => (closeMenu(c), suppressSelected(c)) },
   { id: "menu.open-editor", agent: { refused: "hands the terminal to $EDITOR" }, keys: ["o", "enter"], label: "open", group: "Finding", modes: ["menu"], footer: 2, enabled: always, run: (c) => (closeMenu(c), openSelected(c)) },
   { id: "menu.copy", agent: { refused: "overwrites the user's clipboard" }, keys: ["y"], label: "copy", group: "Finding", modes: ["menu"], footer: 3, enabled: always, run: (c) => (closeMenu(c), copySelected(c)) },
+  { id: "menu.fix", agent: { refused: "writes source files" }, keys: ["x"], label: "fix with fallow", group: "Finding", modes: ["menu"], footer: 3.4, enabled: (c) => c.fixPreview !== undefined && selectedRow(c.store.get(), c.view)?.finding.type === "dead-code", run: openFix },
+  { id: "fix.write", agent: { refused: "writes source files" }, keys: ["enter"], label: "write it", group: "Finding", modes: ["fix"], footer: 1, enabled: (c) => !c.view.fix.loading && c.view.fix.edits.length > 0, run: writeFix },
+  { id: "fix.close", agent: "safe", keys: ["escape"], label: "cancel", group: "Finding", modes: ["fix"], footer: 2, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
   { id: "menu.ignore", agent: { refused: "writes the project's fallow config" }, keys: ["f"], label: "ignore in .fallowrc", group: "Finding", modes: ["menu"], footer: 3.5, enabled: (c) => selectedRow(c.store.get(), c.view)?.finding.type === "dead-code", run: openIgnore },
   { id: "menu.close", agent: "safe", keys: ["escape"], label: "close", group: "Finding", modes: ["menu"], footer: 4, enabled: always, run: closeMenu },
   { id: "ignore.down", agent: "safe", keys: ["j", "down"], label: "next", group: "Finding", modes: ["ignore"], enabled: always, run: (c) => stepIgnore(c, 1) },
@@ -1009,7 +1057,7 @@ export const commands: readonly Command[] = [
   { id: "help.bottom", agent: "safe", keys: ["G"], label: "bottom", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, Infinity) },
   { id: "help.close", agent: "safe", keys: ["?", "escape"], label: "close", group: "App", modes: ["help"], footer: 1, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
   { id: "app.quit", agent: { refused: "closes the user's session" }, keys: ["q"], label: "quit", group: "App", modes: ["normal", "help", "thread"], footer: 7, enabled: always, run: quit },
-  { id: "app.interrupt", agent: { refused: "closes the user's session" }, keys: ["ctrl+c"], label: "quit", group: "App", modes: ["normal", "help", "menu", "themes", "filter", "palette", "composer", "agents", "thread", "ignore", "confirm"], enabled: always, run: quit },
+  { id: "app.interrupt", agent: { refused: "closes the user's session" }, keys: ["ctrl+c"], label: "quit", group: "App", modes: ["normal", "help", "menu", "themes", "filter", "palette", "composer", "agents", "thread", "ignore", "confirm", "fix"], enabled: always, run: quit },
 ]
 
 function tableOf(ctx: Ctx): readonly Command[] {
@@ -1100,7 +1148,7 @@ export function dispatchKey(key: Key, ctx: Ctx): { handled: boolean; done: Promi
   if (prefix !== undefined) startSequence(ctx, prefix)
   if (!cmd) {
     // Overlays and thread mode are modal: a key they do not bind does nothing behind them.
-    if (prefix !== undefined || mode === "palette" || mode === "composer" || mode === "agents" || mode === "thread" || mode === "ignore" || mode === "confirm") {
+    if (prefix !== undefined || mode === "palette" || mode === "composer" || mode === "agents" || mode === "thread" || mode === "ignore" || mode === "confirm" || mode === "fix") {
       return { handled: true, done: Promise.resolve() }
     }
     // Menu and help are modal: a key they do not bind closes the menu and does nothing else.

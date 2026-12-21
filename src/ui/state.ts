@@ -4,7 +4,7 @@
 // derived here so that drawing and key handling agree on what is selected.
 import { threadRoot } from "../core/session.ts"
 import type { Finding, Location, Note, Panel, Session } from "../core/types.ts"
-import type { FileEdit, IgnoreScope } from "../engines/types.ts"
+import type { FileEdit, FixPlan, IgnoreScope } from "../engines/types.ts"
 
 export const PANELS: readonly Panel[] = ["dead-code", "dupes", "health"]
 
@@ -21,8 +21,22 @@ export interface PanelView {
  * help: the key overlay. menu: the action menu for the selected finding.
  * composer: writing a comment. agents: where to send the open comments.
  * ignore: which fallow config entry silences the finding, with its diff.
+ * fix: fallow's own fix for the finding, with its diff.
  */
-export type Overlay = "help" | "menu" | "palette" | "themes" | "composer" | "agents" | "ignore"
+export type Overlay = "help" | "menu" | "palette" | "themes" | "composer" | "agents" | "ignore" | "fix"
+
+/**
+ * The fix overlay: fallow's planned fixes for one finding and the files they
+ * change. `others` counts fallow's other fixes in those files, which writing
+ * them applies too. loading while fallow runs on a copy of the project.
+ */
+export interface FixView {
+  findingId: string
+  loading: boolean
+  plans: readonly FixPlan[]
+  edits: readonly FileEdit[]
+  others: number
+}
 
 /** One way to ignore a finding in the fallow config; ui draws `edit` as a diff. */
 export interface IgnoreOption {
@@ -72,6 +86,7 @@ export type Undoable =
   | ({ kind: "comment" } & SuppressEdit)
   | { kind: "config"; findingId: string; summary: string; edit: FileEdit }
   | { kind: "notes"; notes: readonly Note[] }
+  | { kind: "files"; summary: string; edits: readonly FileEdit[] }
 
 /** A suppression comment Vallow inserted, kept so u can take it out again. */
 export interface SuppressEdit {
@@ -130,6 +145,7 @@ export interface ViewState {
   agentPicker: { index: number; entries: readonly AgentEntry[]; loading: boolean; remembered?: string }
   /** The ignore overlay: the scopes that fit the finding; loading while the config is read. */
   ignorePicker: { findingId: string; options: readonly IgnoreOption[]; index: number; loading: boolean }
+  fix: FixView
 }
 
 /** The part of ViewState that says where the user is looking. */
@@ -155,6 +171,7 @@ export function initialView(): ViewState {
     drafts: {},
     agentPicker: { index: 0, entries: [], loading: false },
     ignorePicker: { findingId: "", options: [], index: 0, loading: false },
+    fix: { findingId: "", loading: false, plans: [], edits: [], others: 0 },
   }
 }
 
