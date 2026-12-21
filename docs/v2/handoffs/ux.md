@@ -1,36 +1,28 @@
-# ux handoff (2026-12-21, wave 3)
+# ux handoff (2026-12-21, after review pass 5)
 
 Owns src/ui/state.ts, commands.ts, keys.ts, flows/, src/config/. Read
-docs/v2/PLAN.md, UX-PLAN.md, briefs/wave3-comments.md, REQUESTS.md first.
-Tests: src/ui/commands.test.ts (createTestApp harness), flows/*.test.ts,
-config/*.test.ts.
+docs/v2/PLAN.md, UX-PLAN.md, REQUESTS.md first. Tests: src/ui/commands.test.ts
+(createTestApp harness; one 80x24 test draws the real status line through
+vallowApp; one live test runs fallow fix on a testdata/health copy).
 
-Finished:
-- Landed: Command.agent; review-2 C2/P1; wave3 Step 0 (agy B1 S1 S2 S3).
-- Uncommitted, commit file /tmp/vallow-commit-ux.txt: wave3 loop keys
-  (m composer, t thread mode with j k r R x esc, A agent picker with
-  remembered pane) and the ignore key (menu f, overlay "ignore", u undoes;
-  checked live on a fixture copy). 10 new key tests, all pass.
+Finished and merged (main 960906f): command table with `agent` policy per
+command; wave3 comment loop (m composer, t thread mode with j k r R x esc,
+R from the list, A agent picker with remembered pane, safe start, draft
+refusal); ignore in .fallowrc (menu f) and fallow's fix (menu x), both
+undone by u; delete confirm and undo; gone threads (t / ":"); palette
+ranking; first panel with findings at start. Nothing in progress.
 
-Posted `[ux → core] ready to merge` (verify passed, 317 tests) after
-core's one-time permission to edit agent.test.ts (z as the free key),
-view.test.ts (typed A picker start view) and ui's snapshots help-80x24,
-composer-80x24, composer-200x60, agents-120x40 (footer follows the real
-modes). AgentEntry carries `label` and `detail` for ui's drawing; ui can
-delete src/ui/draw/loop_stub.ts.
+Open, owned elsewhere (REQUESTS.md):
+- ui: wire ctx.fixPreview (menu x stays hidden until then); draw the
+  ignore and fix overlays; thread mode at 80x24 draws no thread; the save
+  toast cuts the normal footer.
+- review: S3b pane size (not reproduced); use `rex send` for capital keys,
+  `rex send-key R` delivers `r`.
 
-Decisions: r replies only in thread mode (approved). The ignore key is
-`f` in the menu, because the agent policy is mode-blind and `i` is the
-safe introduced-only toggle. composer.newline/erase are agent-safe (view
-only; m and ctrl+s are refused). `m` has no footer slot: a footer change
-broke six ui snapshots; help and the first-run hint list it.
-
-Next steps:
-1. When ui draws the composer, thread, picker and ignore overlay, check
-   them in a Rex pane on a fixture copy.
-2. When agent-api exports listAgentPanes/sendComments/commentsPrompt and
-   ui wires Ctx.agents, try A against a real agy/pi pane.
-3. S3b: retry with review's pane size once they answer.
-
-Waiting on: ui (snapshot, drawing, themes.pinned, Ctx.agents), agent-api
-(test key, pane functions), review (S3b).
+Traps:
+- The agent policy cannot see modes: a key bound by any refused command is
+  refused everywhere. New keys must avoid letters agent-safe commands use.
+- ui's snapshots and tests are ui's files; a ux change that moves them needs
+  core's permission or a request.
+- agent-api's AgentPane is the source of truth; a type test in
+  commands.test.ts fails tsc if ux's copy drifts.
