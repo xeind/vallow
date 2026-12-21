@@ -4,7 +4,7 @@ import { basename } from "node:path"
 import { type Frame, type Rect, text, widthOf, wrap } from "tui"
 import { isDegraded, type Session } from "../../core/types.ts"
 import type { FirstScreen } from "../flows/first_minute.ts"
-import { comparedCopies, selectedRow, threadNotes, type ViewState } from "../state.ts"
+import { comparedCopies, goneThreads, selectedRow, threadNotes, type ViewState } from "../state.ts"
 import { areaColor, identity, ink, markColor, mix, onColor, palette, type Role } from "../theme/roles.ts"
 import { ancestryOf } from "./ancestry.ts"
 import { drawPreview } from "./code.ts"
@@ -12,7 +12,7 @@ import { drawCompare } from "./compare.ts"
 import { fit } from "./list.ts"
 import { cloneNames, human, show } from "./model.ts"
 import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
-import { drawThread, goneName, goneSummary, goneThreads } from "./thread.ts"
+import { drawThread, goneName, goneSummary } from "./thread.ts"
 
 const KEY_W = 12
 
@@ -204,6 +204,15 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
     const more = warnings.length > 1 ? ` (+${warnings.length - 1})` : ""
     text(frame, box.x + 1, y + 1, fit(`⚠ analysis incomplete: ${first?.path ?? "."} · ${human(first?.code ?? "")}${more}`, box.columns - 1), ink(frame, { fg: "warn" }), box)
     y += 1
+    // what it means, for someone meeting it on a first run: it is no reason to stop
+    if (box.rows >= 16 && y + 1 < end) {
+      const fix = warnings.some((w) => w.code === "node-modules-missing") ? " Install dependencies for a full run." : ""
+      for (const line of wrap(`Some findings may be missing; fine for a first look.${fix}`, Math.max(8, box.columns - 3)).slice(0, 2)) {
+        if (y + 1 >= end) break
+        text(frame, box.x + 3, y + 1, line, ink(frame, { fg: "dim" }), box)
+        y += 1
+      }
+    }
   }
 
   // a short panel gives one summary line instead of the table: the first stat

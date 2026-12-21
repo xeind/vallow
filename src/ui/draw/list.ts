@@ -317,7 +317,7 @@ export function drawAreaPanel(frame: Frame, r: Rect, panel: Panel, c: ListContex
       run === "running" && !session.result
         ? ["running fallow…", "dim"]
         : run === "failed" && !session.result
-          ? ["fallow failed: see the status line", "bad"]
+          ? ["✗ fallow failed: the cause and the fix are in Detail", "bad"]
           : focused && view.filter.text
             ? ["no matches", "dim"]
             : view.introducedOnly && session.result?.audit && groups.length > 0

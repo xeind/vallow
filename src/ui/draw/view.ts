@@ -188,6 +188,7 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
       rows: (c.palette ?? []).map((e) => ({ label: e.label, note: e.keys.join(" ") })),
       index: v.palette.index,
       empty: "no command matches",
+      fixed: true,
     }, enter)
   if (v.overlay === "themes")
     drawChooser(frame, {

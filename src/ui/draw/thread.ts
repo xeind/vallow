@@ -3,7 +3,7 @@
 // column both draw them; thread mode marks the selected note.
 import { type Frame, type Rect, text, widthOf, wrap } from "tui"
 import { isDegraded, type Note, type Session } from "../../core/types.ts"
-import { threadNotes, type ViewState } from "../state.ts"
+import { goneThreads, threadNotes, type ViewState } from "../state.ts"
 import { ink, type Role } from "../theme/roles.ts"
 import { lastSeen } from "./delegation.ts"
 import { ago } from "./detail.ts"
@@ -80,22 +80,6 @@ export function drawThread(frame: Frame, box: Rect, y: number, end: number, o: T
     }
   }
   return { hidden: first, y }
-}
-
-/**
- * Findings that left the result but still carry comment threads, newest
- * activity first. A degraded run counts them too: the answers must stay
- * readable, and goneSummary says the finding may come back.
- */
-export function goneThreads(s: Session, v: ViewState): string[] {
-  if (!s.result) return []
-  const live = new Set(s.result.findings.map((f) => f.id))
-  const out: string[] = []
-  for (const n of [...s.notes].reverse()) {
-    if (live.has(n.findingId) || out.includes(n.findingId)) continue
-    if (threadNotes(s, v, n.findingId).length > 0) out.push(n.findingId)
-  }
-  return out
 }
 
 /** The name of a finding that left the result: as last seen in this run, else its first comment's words. */

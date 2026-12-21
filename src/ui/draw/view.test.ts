@@ -214,6 +214,7 @@ test("200×60 branch review: the header gives the verdict, introduced findings c
   const { t, press } = setup(200, 60, audit, HEALTH)
   await press()
   matchesScreen("audit-200x60", t.screen())
+  assert.ok(t.find("Some findings may be missing; fine for a first look."), "the warning says what it means")
   assert.match(t.screen()[0] ?? "", /vs b9ebb20~1 · ✗ fail · 7 introduced · listing introduced · 49 files/)
   const fail = t.find("✗ fail")
   assert.ok(fail)
@@ -414,6 +415,7 @@ test("fallow missing names the install command", async () => {
   await press()
   assert.ok(t.find("✗ fallow not found at fallow"))
   assert.ok(t.find("npm install -g fallow"))
+  assert.ok(t.find("✗ fallow failed: the cause and the fix are in Detail"), "the list points to Detail")
 })
 
 test("the first-run hint puts the five keys that matter first in the footer", async () => {
@@ -700,4 +702,38 @@ test("in a mode, its keys keep their place and a long toast is cut first", async
   const status = t.screen().at(-1) ?? ""
   for (const want of [" r  reply ", " R  ", " esc  back to the list ", " ?  help "]) assert.ok(status.includes(want), `${want} in ${status}`)
   assert.match(status, /agent replied on .*…$/, "the toast is cut to what is left")
+})
+
+test("a reply on a finding that already left the result names it and offers no ]n", async () => {
+  const base = report()
+  const dead = base.findings.find((f) => f.type === "dead-code")
+  assert.ok(dead)
+  const { store, t, press } = setup(120, 40, base)
+  store.dispatch({ type: "note-added", note: { id: "q1", author: "user", findingId: dead.id, body: "Unused?", createdAt: ago(9) } })
+  await press()
+  // the agent fixes it and reruns, then replies
+  store.dispatch({ type: "run-started", at: T0 + 2000 })
+  store.dispatch({ type: "run-finished", at: T0 + 2100, result: { ...base, findings: base.findings.filter((f) => f.id !== dead.id) } })
+  store.dispatch({ type: "note-added", note: { id: "a1", author: "agent", agentName: "agy", findingId: dead.id, body: "Removed.", createdAt: ago(0), replyTo: "q1" } })
+  await press()
+  const status = t.screen().at(-1) ?? ""
+  assert.match(status, /agy replied on @astrojs\/mdx$/, status)
+})
+
+test("the : palette keeps its size while the query narrows the list", async () => {
+  const { t, press } = setup(120, 40)
+  await press(":")
+  const box = () => {
+    const top = t.find("╭─ Commands")
+    assert.ok(top)
+    const s = t.screen()
+    const right = (s[top.y] ?? "").indexOf("╮", top.x)
+    const bottom = s.findIndex((l, y) => y > top.y && l[top.x] === "╰")
+    return [top.x, right, bottom]
+  }
+  const before = box()
+  await press("q", "u", "i")
+  assert.deepEqual(box(), before)
+  await press("x", "x", "x")
+  assert.deepEqual(box(), before, "the empty list too")
 })

@@ -22,6 +22,8 @@ export interface Chooser {
   index: number
   /** What an empty list says. */
   empty: string
+  /** Keep the largest box whatever the rows: a list that filters as you type must not jump (review-4 P18). */
+  fixed?: boolean
 }
 
 const MAX_WIDTH = 64
@@ -31,8 +33,8 @@ const MAX_ROWS = 14
 export function chooserRect(screen: Rect, c: Chooser): Rect | undefined {
   const head = c.query !== undefined ? 2 : 0
   const want = c.rows.reduce((m, r) => Math.max(m, widthOf(r.label) + (r.note ? widthOf(r.note) + 3 : 0)), widthOf(c.title) + 4) + 6
-  const columns = Math.min(screen.columns - 2, Math.max(36, Math.min(MAX_WIDTH, want)))
-  const rows = Math.min(screen.rows - 2, head + Math.max(1, Math.min(MAX_ROWS, c.rows.length)) + 2)
+  const columns = Math.min(screen.columns - 2, c.fixed ? MAX_WIDTH : Math.max(36, Math.min(MAX_WIDTH, want)))
+  const rows = Math.min(screen.rows - 2, head + (c.fixed ? MAX_ROWS : Math.max(1, Math.min(MAX_ROWS, c.rows.length))) + 2)
   if (columns < 12 || rows < 3 + head) return undefined
   return center(screen, columns, rows)
 }
