@@ -168,6 +168,17 @@ export function threadNotes(s: Session, v: ViewState, findingId: string): Note[]
   )
 }
 
+/** Findings that left the result but keep a visible thread, newest first; degraded runs too (review-4 E1). */
+export function goneThreads(s: Session, v: ViewState): string[] {
+  const live = new Set(s.result?.findings.map((f) => f.id) ?? [])
+  const out: string[] = []
+  for (const n of [...s.notes].reverse()) {
+    if (live.has(n.findingId) || out.includes(n.findingId)) continue
+    if (threadNotes(s, v, n.findingId).length > 0) out.push(n.findingId)
+  }
+  return out
+}
+
 /** The note highlighted in thread mode. */
 export function selectedNote(s: Session, v: ViewState): Note | undefined {
   if (!v.thread) return undefined

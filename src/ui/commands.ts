@@ -30,6 +30,7 @@ import {
   selectedNote,
   selectedRow,
   threadNotes,
+  goneThreads,
   type AgentEntry,
   type AgentPane,
   type IgnoreOption,
@@ -391,8 +392,26 @@ function openThread(ctx: Ctx): void {
 }
 
 function stepNote(ctx: Ctx, delta: number): void {
+  const t = ctx.view.thread
+  if (!t) return
+  const s = ctx.store.get()
   const n = threadLength(ctx)
-  update(ctx, (v) => (v.thread ? { ...v, thread: { ...v.thread, index: Math.max(0, Math.min(v.thread.index + delta, n - 1)) } } : v))
+  const next = t.index + delta
+  // Threads on fixed findings read as one list: past either end, step to the next finding's.
+  const gone = goneThreads(s, ctx.view)
+  const at = gone.indexOf(t.findingId)
+  const over = gone[at + Math.sign(delta)]
+  if (at >= 0 && (next < 0 || next >= n) && over !== undefined) {
+    const index = next < 0 ? threadNotes(s, ctx.view, over).length - 1 : 0
+    return update(ctx, (v) => ({ ...v, thread: { findingId: over, index } }))
+  }
+  update(ctx, (v) => ({ ...v, thread: { ...t, index: Math.max(0, Math.min(next, n - 1)) } }))
+}
+
+/** t on a row without comments, or `:`: the threads on findings that left the result. */
+function openGone(ctx: Ctx): void {
+  const first = goneThreads(ctx.store.get(), ctx.view)[0]
+  if (first !== undefined) update(ctx, (v) => ({ ...v, thread: { findingId: first, index: 0 } }))
 }
 
 function deleteNote(ctx: Ctx): void {
@@ -901,6 +920,7 @@ export const commands: readonly Command[] = [
   // Comments: m writes, t walks a finding's threads, A sends the open ones to an agent.
   { id: "comment.new", agent: { refused: "writes as the user" }, keys: ["m"], label: "comment", group: "Finding", modes: ["normal", "thread"], enabled: (c) => commentTarget(c) !== undefined, run: (c) => openComposer(c, commentTarget(c) ?? "") },
   { id: "thread.open", agent: "safe", keys: ["t"], label: "comments", group: "Finding", modes: N, footer: 1.5, enabled: (c) => { const id = selectedRow(c.store.get(), c.view)?.finding.id; return id !== undefined && threadNotes(c.store.get(), c.view, id).length > 0 }, run: openThread },
+  { id: "gone.open", agent: "safe", keys: ["t"], label: "answered on fixed findings", group: "Finding", modes: N, enabled: (c) => goneThreads(c.store.get(), c.view).length > 0, run: openGone },
   { id: "row.resolve", agent: { refused: "changes the user's thread" }, keys: ["R"], label: (c) => (rowThread(c)?.resolvedAt ? "reopen comment" : "resolve comment"), group: "Finding", modes: N, enabled: (c) => rowThread(c) !== undefined, run: resolveRow },
   { id: "agents.open", agent: { refused: "sends the user's comments to an agent" }, keys: ["A"], label: "send comments to my agent", group: "Finding", modes: ["normal", "thread"], enabled: (c) => c.agents !== undefined && hasOpenComments(c), run: openAgents },
   { id: "thread.down", agent: "safe", keys: ["j", "down"], label: "next note", group: "Finding", modes: ["thread"], enabled: always, run: (c) => stepNote(c, 1) },
@@ -1072,17 +1092,28 @@ export interface HelpEntry {
   group: CommandGroup
 }
 
-function entry(cmd: Command, ctx: Ctx): HelpEntry {
-  return { id: cmd.id, keys: cmd.keys.map(keyLabel), label: labelOf(cmd, ctx), group: cmd.group }
+function entry(cmd: Command, ctx: Ctx, keys: readonly string[] = cmd.keys): HelpEntry {
+  return { id: cmd.id, keys: keys.map(keyLabel), label: labelOf(cmd, ctx), group: cmd.group }
+}
+
+/** Enabled panel commands with the keys that run them now: an earlier command's key is not listed again. */
+function panelCommands(ctx: Ctx): Array<{ cmd: Command; keys: string[] }> {
+  const taken = new Set<string>()
+  return tableOf(ctx).flatMap((cmd) => {
+    if (!cmd.modes.includes("normal") || !cmd.enabled(ctx)) return []
+    const keys = cmd.keys.filter((k) => !taken.has(k))
+    for (const k of keys) taken.add(k)
+    return [{ cmd, keys }]
+  })
 }
 
 /** What the ? overlay lists: the panel commands that would run now, in table order. */
 export function helpEntries(ctx: Ctx): HelpEntry[] {
   const behind: Ctx = { ...ctx, view: { ...ctx.view, overlay: undefined, filter: { ...ctx.view.filter, editing: false } } }
   const rows: HelpEntry[] = []
-  for (const c of tableOf(ctx)) {
-    if (!c.modes.includes("normal") || c.keys.length === 0 || !c.enabled(behind)) continue
-    const e = entry(c, behind)
+  for (const { cmd: c, keys } of panelCommands(behind)) {
+    if (keys.length === 0) continue
+    const e = entry(c, behind, keys)
     // One row per action: q and ctrl+c both quit, though ctrl+c also works in every overlay.
     const same = rows.find((r) => r.group === e.group && r.label === e.label)
     if (same) same.keys = [...same.keys, ...e.keys]
@@ -1116,10 +1147,10 @@ export interface PaletteEntry extends HelpEntry {
 export function paletteEntries(ctx: Ctx): PaletteEntry[] {
   const behind: Ctx = { ...ctx, view: { ...ctx.view, overlay: undefined, filter: { ...ctx.view.filter, editing: false } } }
   const query = ctx.view.palette.query
-  return tableOf(ctx)
-    .filter((c) => c.modes.includes("normal") && c.id !== "palette.open" && c.id !== "app.interrupt" && c.enabled(behind))
-    .map((c) => {
-      const e = entry(c, behind)
+  return panelCommands(behind)
+    .filter(({ cmd: c }) => c.id !== "palette.open" && c.id !== "app.interrupt")
+    .map(({ cmd: c, keys }) => {
+      const e = entry(c, behind, keys)
       return { ...e, score: Math.max(fuzzyScore(query, e.label), fuzzyScore(query, e.id) - 1) }
     })
     .filter((e) => e.score > 0)

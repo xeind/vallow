@@ -1077,6 +1077,41 @@ test("review-3 D3 at 80 columns: with the first-run hint on, t comments follows 
   assert.match(footer, /↵\s+open\s+t\s+comments/, footer)
 })
 
+const goneNote = (id: string, findingId: string, second: number) => ({
+  type: "note-added" as const,
+  note: { ...note(id, findingId, "user").note, createdAt: `2026-12-21T00:00:0${second}Z` },
+})
+
+for (const degraded of [false, true]) {
+  test(`review-4 E1: t reads threads on fixed findings when the row has none (${degraded ? "degraded" : "clean"} result)`, async () => {
+    const h = await harness()
+    for (const a of [goneNote("user-1", "fixedA", 1), goneNote("user-2", "fixedB", 2), goneNote("user-3", "alpha", 3)]) h.ctx.store.dispatch(a)
+    const diagnostics = degraded ? [{ code: "source-parse-degraded", message: "x", degradesAnalysis: true }] : []
+    h.ctx.store.dispatch({ type: "run-finished", at: 1, result: { engineVersion: "1", elapsedMs: 1, findings: fixture(), diagnostics } })
+    // alpha has its own thread: t is its comments, and the fixed ones wait in : without a second t in help
+    assert.deepEqual(helpEntries(h.ctx).filter((e) => e.keys.includes("t")).map((e) => e.id), ["thread.open"])
+    const v = h.ctx.view
+    h.ctx.setView({ ...v, palette: { query: "fixed", index: 0 } })
+    assert.equal(paletteEntries(h.ctx)[0]?.id, "gone.open")
+    h.ctx.setView(v)
+    await h.press("j", "t")
+    assert.deepEqual(h.ctx.view.thread, { findingId: "fixedB", index: 0 }, "newest first")
+    await h.press("j")
+    assert.deepEqual(h.ctx.view.thread, { findingId: "fixedA", index: 0 }, "j steps on to the next fixed finding")
+    await h.press("k")
+    assert.deepEqual(h.ctx.view.thread, { findingId: "fixedB", index: 0 })
+    await h.press("R")
+    assert.ok(h.ctx.store.get().notes.find((n) => n.id === "user-2")?.resolvedAt, "R works there too")
+  })
+}
+
+test("review-4 E1: t on an empty list opens the threads on fixed findings", async () => {
+  const h = await harness({ findings: [] })
+  h.ctx.store.dispatch(goneNote("user-1", "fixedA", 1))
+  await h.press("t")
+  assert.deepEqual(h.ctx.view.thread, { findingId: "fixedA", index: 0 })
+})
+
 test("thread mode is modal: list keys do not move the list behind it", async () => {
   const h = await harness()
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))
