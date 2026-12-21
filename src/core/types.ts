@@ -156,6 +156,8 @@ export interface Note {
   replyTo?: string
   /** Set when the thread is done; only root notes are resolved. */
   resolvedAt?: string
+  /** Which agent wrote it ("agy", "pi"…), when author is "agent" and it is known. */
+  agentName?: string
 }
 
 export type MarkTone = "info" | "warning" | "error" | "dim"

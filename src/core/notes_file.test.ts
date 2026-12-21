@@ -30,8 +30,9 @@ test("a broken or foreign file loads as no notes and keeps the good entries", ()
   writeFileSync(join(dir, "bad.json"), "{not json")
   assert.deepEqual(loadNotes(join(dir, "bad.json")), [])
   assert.deepEqual(loadNotes(join(dir, "missing.json")), [])
-  writeFileSync(join(dir, "mixed.json"), JSON.stringify([note("ok"), { id: 3 }, "x"]))
-  assert.deepEqual(loadNotes(join(dir, "mixed.json")).map((n) => n.id), ["ok"])
+  const named = { ...note("named"), author: "agent", agentName: "agy" }
+  writeFileSync(join(dir, "mixed.json"), JSON.stringify([note("ok"), { id: 3 }, "x", named, { ...named, id: "bad", agentName: 7 }]))
+  assert.deepEqual(loadNotes(join(dir, "mixed.json")).map((n) => [n.id, n.agentName]), [["ok", undefined], ["named", "agy"]])
 })
 
 test("each project gets its own file, inside the VALLOW_STATE folder when set", () => {

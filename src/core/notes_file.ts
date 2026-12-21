@@ -25,7 +25,8 @@ function isNote(v: unknown): v is Note {
     typeof o["body"] === "string" &&
     typeof o["createdAt"] === "string" &&
     optional("replyTo") &&
-    optional("resolvedAt")
+    optional("resolvedAt") &&
+    optional("agentName")
   )
 }
 
