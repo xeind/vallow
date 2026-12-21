@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { createStore } from "../core/store.ts"
 import type { Engine } from "../core/types.ts"
-import { agentOf, commentsPrompt } from "./panes.ts"
+import { agentOf, commentsPrompt, inputDraft, statusOf } from "./panes.ts"
 import { startSessionServer } from "./server.ts"
 
 /** `rex block call process` replies, measured 2026-12-21 (pi, agy) and inferred (claude). */
@@ -19,6 +19,21 @@ const PROCESSES: Record<string, unknown> = {
   "block:claude": { foreground: { name: "2.1.353", argv0: "claude", path: "/Users/me/.local/share/claude/versions/2.1.353", invoked_path: "/Users/me/.local/bin/claude", cwd: "/x" } },
   "block:shell": fg("zsh", "-zsh", "/bin/zsh"),
   "block:vallow": fg("node", "node", "/opt/node/bin/node"),
+  "block:drafty": fg("agy", "agy", "/bin/agy"),
+  "block:blank": fg("codex", "codex", "/bin/codex"),
+}
+
+const RULE = "─".repeat(40)
+/** Screens as `rex capture --trim` prints them: pi and agy measured 2026-12-21. */
+const SCREENS: Record<string, string> = {
+  "block:pi": `earlier output\n\n${"─".repeat(20)} claude-bridge/claude-sonnet-5-5:medium ─\n\n${RULE}\n~/d/app · main     ctx 108k\n`,
+  "block:agy": `  • done\n\n${RULE}\n>\n${RULE}\n? for shortcuts      auto · medium\n`,
+  "block:claude": `╭${RULE}╮\n│ >${" ".repeat(39)}│\n╰${RULE}╯\n  ? for shortcuts\n`,
+  "block:drafty": `${RULE}\n> be the mi\n${RULE}\n`,
+  "block:blank": "▌ Ask Codex to do anything\n",
+}
+const STATUS: Record<string, unknown> = {
+  "block:pi": { records: [{ state: "done", title: "old", updated_at: "2026-12-21T01:00:00Z" }, { state: "working", title: "Fix the parser", updated_at: "2026-12-21T02:00:00Z" }] },
 }
 
 /**
@@ -43,7 +58,9 @@ if (b === "block:gone" || b === "block:web") {
   process.exit(3)
 }
 if (argv[1] === "ls") process.stdout.write(${JSON.stringify(JSON.stringify({ blocks }))})
-if (argv[1] === "call") process.stdout.write(JSON.stringify(${JSON.stringify(PROCESSES)}[b] ?? {}))
+if (argv[1] === "call" && argv[4] === "process") process.stdout.write(JSON.stringify(${JSON.stringify(PROCESSES)}[b] ?? {}))
+if (argv[1] === "call" && argv[4] === "program_status") process.stdout.write(JSON.stringify(${JSON.stringify(STATUS)}[b] ?? { records: [] }))
+if (argv[0] === "capture") process.stdout.write(${JSON.stringify(SCREENS)}[b] ?? "")
 `
   const rex = join(bin, "rex")
   writeFileSync(rex, script)
@@ -74,9 +91,9 @@ test("list finds the agent panes in Vallow's session, not Vallow itself or a she
   const rex = fakeRex(t)
   const { server: s } = await server(t, { REX_BLOCK: "block:vallow" })
   assert.deepEqual(await s.agents.list(), [
-    { block: "block:pi", agent: "pi", label: "app" },
-    { block: "block:agy", agent: "agy", label: "review" },
-    { block: "block:claude", agent: "claude", label: "x" },
+    { block: "block:pi", agent: "pi", label: "app", cwd: "/Users/me/dev/app", state: "working", title: "Fix the parser", input: "empty" },
+    { block: "block:agy", agent: "agy", label: "review", cwd: "/repo", input: "empty" },
+    { block: "block:claude", agent: "claude", label: "x", cwd: "/x", input: "empty" },
   ])
   assert.deepEqual(rex.log()[0], ["block", "ls", "-s", "block:vallow", "--json"])
 })
@@ -98,11 +115,35 @@ test("send types the prompt as one line, presses enter, and fails on a gone pane
   assert.ok(prompt.includes(`\`vallow2 session note list ${s.id} --author user --open\``))
 
   await s.agents.send("block:pi", "line one\nline two")
-  assert.deepEqual(rex.log(), [
+  assert.deepEqual(rex.log().slice(-2), [
     ["block", "send", "-b", "block:pi", "--", "line one line two"],
     ["block", "send-key", "-b", "block:pi", "enter"],
   ])
   await assert.rejects(s.agents.send("block:gone", prompt), /not found/)
+  await assert.rejects(s.agents.send("block:shell", prompt), /no longer runs an agent/)
+})
+
+test("send refuses a pane with an unsent draft or an input line it cannot find, and types nothing", async (t) => {
+  const rex = fakeRex(t)
+  const { server: s } = await server(t, { REX_BLOCK: "block:vallow" })
+  await assert.rejects(s.agents.send("block:drafty", "hi"), { message: 'agy has an unsent draft ("be the mi"); send or clear it there first' })
+  await assert.rejects(s.agents.send("block:blank", "hi"), { message: "cannot find codex's input line; use copy prompt instead" })
+  assert.deepEqual(rex.log().filter((a) => a[1] === "send" || a[1] === "send-key"), [])
+})
+
+test("inputDraft reads the box between the last two rules", () => {
+  assert.equal(inputDraft(SCREENS["block:pi"] ?? ""), "")
+  assert.equal(inputDraft(SCREENS["block:agy"] ?? ""), "")
+  assert.equal(inputDraft(SCREENS["block:claude"] ?? ""), "")
+  assert.equal(inputDraft(SCREENS["block:drafty"] ?? ""), "be the mi")
+  assert.equal(inputDraft(`${RULE}\nline one\n  line two\n${RULE}\nstatus`), "line one\nline two")
+  assert.equal(inputDraft("no box here\n"), undefined)
+})
+
+test("statusOf takes the newest record", () => {
+  assert.deepEqual(statusOf(STATUS["block:pi"]), { state: "working", title: "Fix the parser" })
+  assert.deepEqual(statusOf({ records: [] }), {})
+  assert.deepEqual(statusOf("x"), {})
 })
 
 test("the prompt counts comments and names every step", () => {

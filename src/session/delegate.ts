@@ -112,7 +112,8 @@ export const runCommand: Runner = (argv) =>
   new Promise((resolve, reject) => {
     const [file, ...args] = argv
     if (!file) return reject(new Error("empty command"))
-    execFile(file, args, { timeout: 15_000 }, (err, stdout, stderr) => {
+    // `rex capture` prints the scrollback too, which can pass the 1 MiB default.
+    execFile(file, args, { timeout: 15_000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr.trim() || err.message))
       else resolve(stdout)
     })
