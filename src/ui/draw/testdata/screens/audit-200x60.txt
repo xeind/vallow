@@ -2,8 +2,10 @@
 ╭─ 1 Dead Code  2 ─────────────────────────────────────────────────────────────╮╭─ src/b.ts:7 ─────────────────────────────────────────────────────────────────╮╭─ Comments  0 ────────────────────────╮
 │  unused exports 1  circular dependencies 1                                   ││  useA                                                                        ││ No comments yet. m comments on the   │
 │▌1+  useA                                                            src/b.ts ││  ⚠ analysis incomplete: node_modules · node modules missing                  ││ selected finding; an agent answers   │
-│                                                                              ││                                                                              ││ in the thread. ]n jumps between      │
-│                                                                              ││  Rule        unused exports                                                  ││ them.                                │
+│                                                                              ││    Some findings may be missing; fine for a first look. Install dependencies ││ in the thread. ]n jumps between      │
+│                                                                              ││    for a full run.                                                           ││ them.                                │
+│                                                                              ││                                                                              ││                                      │
+│                                                                              ││  Rule        unused exports                                                  ││                                      │
 │                                                                              ││  File        src/b.ts                                                        ││                                      │
 │                                                                              ││  Line        7                                                               ││                                      │
 │                                                                              ││  Fixes       remove-export (auto), suppress-line                             ││                                      │
@@ -16,11 +18,9 @@
 │                                                                              ││    5 }                                                                       ││                                      │
 │                                                                              ││    6                                                                         ││                                      │
 │                                                                              ││▌   7 export function useA(): string {                                        ││                                      │
-│                                                                              ││    8   return fromA();                                                       ││                                      │
-│                                                                              ││    9 }                                                                       ││                                      │
-╰───────────────────────────────────────────────────────────────────── 1 of 1 ─╯│   10                                                                         ││                                      │
-╭─ 2 Dupes  1 ─────────────────────────────────────────────────────────────────╮│                                                                              ││                                      │
-│  Clones 1                                                                    ││                                                                              ││                                      │
+╰───────────────────────────────────────────────────────────────────── 1 of 1 ─╯│    8   return fromA();                                                       ││                                      │
+╭─ 2 Dupes  1 ─────────────────────────────────────────────────────────────────╮│    9 }                                                                       ││                                      │
+│  Clones 1                                                                    ││   10                                                                         ││                                      │
 │ 1+  ▸ clone-one.ts:1 ↔ clone-three.ts:1 +1                     ×3 · 28 lines ││                                                                              ││                                      │
 │                                                                              ││                                                                              ││                                      │
 │                                                                              ││                                                                              ││                                      │

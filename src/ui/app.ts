@@ -27,6 +27,7 @@ import { firstScreen, hasPackageJson } from "./flows/first_minute.ts"
 import { startView } from "./flows/remember.ts"
 import { hitAt } from "./draw/hit.ts"
 import { cloneNames, show } from "./draw/model.ts"
+import { goneName } from "./draw/thread.ts"
 import { listRows, TOAST_MS, view } from "./draw/view.ts"
 import { vallowAgent } from "../session/agent.ts"
 import { createMotion, type MotionMode, motionMode } from "./motion/motion.ts"
@@ -281,12 +282,16 @@ export function vallowApp(deps: AppDeps): VallowApp {
     if (replies.length === 0 || !current.agentNotesShown) return
     const s = deps.store.get()
     const ids = [...new Set(replies.map((n) => n.findingId))]
+    const live = new Set(s.result?.findings.map((x) => x.id) ?? [])
     const f = s.result?.findings.find((x) => x.id === ids[0])
-    const where = ids.length > 1 ? `${ids.length} findings` : f ? show({ finding: f, at: f.at, depth: 0 }, cloneNames(s)).title : "a finding"
+    const one = f ? show({ finding: f, at: f.at, depth: 0 }, cloneNames(s)).title : goneName(s, current, ids[0] ?? "")
+    const where = ids.length > 1 ? `${ids.length} findings` : one
+    // ]n walks notes in the list; a reply on a finding that left it has no row to go to
+    const next = ids.some((id) => live.has(id)) ? " · ]n" : ""
     // one named agent says its name; several, or none named, say "agent"
     const names = new Set(replies.map((n) => n.agentName ?? "agent"))
     const who = names.size === 1 ? [...names][0] : "agent"
-    toast(ctx, `${who} replied on ${where} · ]n`)
+    toast(ctx, `${who} replied on ${where}${next}`)
   }
 
   return {
