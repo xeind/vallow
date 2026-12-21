@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -25,6 +26,8 @@ import { loadState, statePath, updateState } from "../config/state.ts"
 import { diffLaunch } from "./flows/diff.ts"
 import { vallowApp } from "./app.ts"
 import type { AgentPane as RealAgentPane } from "../session/panes.ts"
+import { fallowEngine } from "../engines/fallow.ts"
+import type { FixPlan, FixPreview } from "../engines/types.ts"
 import { startView } from "./flows/remember.ts"
 import { editorLaunch } from "./flows/editor.ts"
 import { comparedCopies, initialView, rowsOf, selectedNote, selectedRow, type AgentPane, type ViewState } from "./state.ts"
@@ -997,6 +1000,83 @@ test("ignore is offered for dead code only, and says when the entry is already t
   await h.press("a", "f")
   assert.equal(h.ctx.view.overlay, undefined)
   assert.equal(h.ctx.view.toasts.at(-1)?.text, "ignore: already in .fallowrc.json")
+})
+
+function fakeFix(root: string, plans: FixPlan[], files: Record<string, string>): (fs: readonly Finding[]) => Promise<FixPreview> {
+  return async () => ({
+    plans,
+    files: Object.entries(files).map(([path, after]) => ({ path, before: readFileSync(join(root, path), "utf8"), after })),
+  })
+}
+const plan = (findingId: string, path: string, name: string): FixPlan => ({ findingId, type: "remove_export", at: { path, line: 1 }, name, status: "planned" })
+
+test("review-4 P21: a x previews fallow's fix for this finding; enter writes its files, u takes them back", async () => {
+  const h = await harness()
+  const a = join(h.root, "a.ts")
+  const before = readFileSync(a, "utf8")
+  h.ctx.fixPreview = fakeFix(h.root, [plan("alpha", "a.ts", "alpha"), plan("beta", "a.ts", "beta"), plan("gamma", "b.ts", "gamma")], {
+    "a.ts": "fixed a\n",
+    "b.ts": "fixed b\n",
+  })
+  await h.press("a", "x")
+  const fix = h.ctx.view.fix
+  assert.equal(h.ctx.view.overlay, "fix")
+  assert.deepEqual(fix.plans.map((p) => p.name), ["alpha"], "only this finding's fix")
+  assert.deepEqual(fix.edits.map((e) => e.path), ["a.ts"], "b.ts is another finding's file")
+  assert.equal(fix.others, 1, "beta's fix shares a.ts")
+  await h.press("enter")
+  assert.equal(readFileSync(a, "utf8"), "fixed a\n")
+  assert.notEqual(readFileSync(join(h.root, "b.ts"), "utf8"), "fixed b\n")
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^fallow fixed: remove export alpha and 1 more in the same file · u undo · checked in \d+ms$/)
+  assert.deepEqual(h.ctx.store.get().suppressed, [], "a fix is not a suppression")
+  await h.press("u")
+  assert.equal(readFileSync(a, "utf8"), before)
+})
+
+test("review-4 P21: no fix, a file changed after the preview, or no preview wired: nothing is written", async () => {
+  const h = await harness()
+  const menu = () => footerHints(h.ctx).map((e) => e.id)
+  await h.press("a")
+  assert.ok(!menu().includes("menu.fix"), "x is off until ui wires fixPreview")
+  await h.press("escape")
+  h.ctx.fixPreview = async () => ({ plans: [{ findingId: "alpha", type: "skipped", at: { path: "a.ts", line: 0 }, status: "skipped", skipReason: "re-exported" }], files: [] })
+  await h.press("a", "x")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "fix: fallow has no fix for this finding (re-exported)")
+  h.ctx.fixPreview = fakeFix(h.root, [plan("alpha", "a.ts", "alpha")], { "a.ts": "fixed\n" })
+  await h.press("a", "x")
+  writeFileSync(join(h.root, "a.ts"), "edited meanwhile\n")
+  await h.press("enter")
+  assert.equal(readFileSync(join(h.root, "a.ts"), "utf8"), "edited meanwhile\n")
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "fix: a.ts changed since the preview; try again")
+  assert.equal(h.runs, 0)
+})
+
+const hasFallow = spawnSync("fallow", ["--version"]).status === 0
+
+test("review-4 P21 live: fallow's fix for useA on a fixture copy stops the finding; u brings it back", { skip: !hasFallow && "fallow not on PATH" }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "vallow-ux-fix-"))
+  cpSync(join(import.meta.dirname, "draw/testdata/health"), root, { recursive: true })
+  try {
+    const engine = fallowEngine()
+    const first = await engine.run(root, { args: [] })
+    const useA = first.findings.find((f) => f.type === "dead-code" && f.symbol === "useA")
+    assert.ok(useA)
+    const h = await harness({ findings: first.findings })
+    h.ctx.store = createStore(root, "fallow")
+    h.ctx.store.dispatch({ type: "run-finished", at: 0, result: first })
+    h.ctx.engine = engine
+    h.ctx.fixPreview = (fs) => engine.fixPreview(root, { findings: fs })
+    const i = rowsOf(h.ctx.store.get(), h.ctx.view).findIndex((r) => r.finding.id === useA.id)
+    await h.press(...Array<string>(i).fill("j"), "a", "x")
+    assert.equal(h.ctx.view.fix.plans[0]?.name, "useA")
+    await h.press("enter")
+    assert.ok(!h.ctx.store.get().result?.findings.some((f) => f.id === useA.id), "fallow no longer reports useA")
+    await h.press("u")
+    assert.ok(h.ctx.store.get().result?.findings.some((f) => f.id === useA.id), "u brought it back")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 // The comment loop (docs/v2/briefs/wave3-comments.md, parts 1 and 2).
