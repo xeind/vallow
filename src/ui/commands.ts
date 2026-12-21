@@ -95,7 +95,7 @@ export interface Ctx {
 }
 
 /** Where keys go: an open filter, overlay or menu takes them before the panels. */
-export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes" | "composer" | "agents" | "thread" | "ignore"
+export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes" | "composer" | "agents" | "thread" | "ignore" | "confirm"
 
 export type CommandGroup = "Panels" | "Move" | "Finding" | "View" | "App"
 
@@ -115,6 +115,7 @@ export interface Command {
 }
 
 export function modeOf(v: ViewState): Mode {
+  if (v.confirmDelete !== undefined) return "confirm"
   if (v.filter.editing) return "filter"
   if (v.overlay === "help") return "help"
   if (v.overlay === "menu") return "menu"
@@ -414,13 +415,35 @@ function openGone(ctx: Ctx): void {
   if (first !== undefined) update(ctx, (v) => ({ ...v, thread: { findingId: first, index: 0 } }))
 }
 
-function deleteNote(ctx: Ctx): void {
+/** The note and every reply under it: what note-removed takes away. */
+function subtree(notes: readonly Note[], rootId: string): Note[] {
+  const ids = new Set([rootId])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const n of notes) if (n.replyTo !== undefined && ids.has(n.replyTo) && !ids.has(n.id)) (ids.add(n.id), (grew = true))
+  }
+  return notes.filter((n) => ids.has(n.id))
+}
+
+/** x: a note with replies asks first (review-4 E3); u brings any delete back. */
+function askDelete(ctx: Ctx): void {
   const note = selectedNote(ctx.store.get(), ctx.view)
   if (!note || note.author !== "user") return
-  ctx.store.dispatch({ type: "note-removed", noteId: note.id })
+  const replies = subtree(ctx.store.get().notes, note.id).length - 1
+  if (replies === 0) return deleteNote(ctx, note.id)
+  update(ctx, (v) => ({ ...v, confirmDelete: note.id }))
+  toast(ctx, `delete this comment and its ${replies === 1 ? "reply" : `${replies} replies`}? y delete · esc keep`)
+}
+
+function deleteNote(ctx: Ctx, noteId: string): void {
+  const notes = subtree(ctx.store.get().notes, noteId)
+  update(ctx, (v) => ({ ...v, confirmDelete: undefined }))
+  if (notes.length === 0) return
+  ctx.store.dispatch({ type: "note-removed", noteId })
+  update(ctx, (v) => ({ ...v, undo: [...v.undo, { kind: "notes", notes }] }))
   const n = threadLength(ctx)
   update(ctx, (v) => (!v.thread ? v : n === 0 ? { ...v, thread: undefined } : { ...v, thread: { ...v.thread, index: Math.min(v.thread.index, n - 1) } }))
-  toast(ctx, note.replyTo ? "reply deleted" : "comment deleted, with its replies")
+  toast(ctx, `${notes.length === 1 ? "deleted" : `deleted with ${notes.length - 1} ${notes.length === 2 ? "reply" : "replies"}`} · u undo`)
 }
 
 const threadOf = (ctx: Ctx) => {
@@ -568,7 +591,7 @@ async function suppressSelected(ctx: Ctx): Promise<void> {
     if (!r.ok) return toast(ctx, `suppress: ${r.reason}`, "error")
     writeSuppression(r.edit)
     ctx.store.dispatch({ type: "suppressed", findingId: row.finding.id })
-    update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, { kind: "comment", ...r.edit, findingId: row.finding.id }] }))
+    update(ctx, (v) => ({ ...v, undo: [...v.undo, { kind: "comment", ...r.edit, findingId: row.finding.id }] }))
     lead = `suppressed ${row.at.path}:${r.edit.line} · u undo`
   } catch (e) {
     return toast(ctx, `suppress: ${e instanceof Error ? e.message : String(e)}`, "error")
@@ -576,9 +599,14 @@ async function suppressSelected(ctx: Ctx): Promise<void> {
   await runEngine(ctx, lead)
 }
 
-async function undoSuppress(ctx: Ctx): Promise<void> {
-  const last = ctx.view.suppressed.at(-1)
+async function undoLast(ctx: Ctx): Promise<void> {
+  const last = ctx.view.undo.at(-1)
   if (!last) return
+  if (last.kind === "notes") {
+    for (const note of last.notes) ctx.store.dispatch({ type: "note-added", note })
+    update(ctx, (v) => ({ ...v, undo: v.undo.slice(0, -1) }))
+    return toast(ctx, last.notes.length === 1 ? "note restored" : `${last.notes.length} notes restored`)
+  }
   const root = ctx.store.get().root
   try {
     if (last.kind === "comment") removeSuppression(last)
@@ -587,7 +615,7 @@ async function undoSuppress(ctx: Ctx): Promise<void> {
     return toast(ctx, `undo: ${e instanceof Error ? e.message : String(e)}`, "error")
   }
   ctx.store.dispatch({ type: "unsuppressed", findingId: last.findingId })
-  update(ctx, (v) => ({ ...v, suppressed: v.suppressed.slice(0, -1) }))
+  update(ctx, (v) => ({ ...v, undo: v.undo.slice(0, -1) }))
   const lead = last.kind === "comment" ? `removed suppression at ${relative(root, last.path)}:${last.line}` : `undid: ${last.summary}`
   await runEngine(ctx, lead)
 }
@@ -629,7 +657,7 @@ async function writeIgnore(ctx: Ctx): Promise<void> {
   }
   // Like a suppress: the finding leaves the report without being fixed.
   ctx.store.dispatch({ type: "suppressed", findingId })
-  update(ctx, (v) => ({ ...v, suppressed: [...v.suppressed, { kind: "config", findingId, summary: o.summary, edit: o.edit }] }))
+  update(ctx, (v) => ({ ...v, undo: [...v.undo, { kind: "config", findingId, summary: o.summary, edit: o.edit }] }))
   await runEngine(ctx, `${o.summary} (${o.edit.path}) · u undo`)
 }
 
@@ -875,7 +903,7 @@ export const commands: readonly Command[] = [
   { id: "note.next", agent: "safe", keys: ["] n"], label: "next note", group: "Move", modes: N, enabled: hasNotes, run: (c) => jumpNote(c, 1) },
   { id: "note.previous", agent: "safe", keys: ["[ n"], label: "previous note", group: "Move", modes: N, enabled: hasNotes, run: (c) => jumpNote(c, -1) },
   { id: "notes.toggle", agent: "safe", keys: ["n"], label: (c) => (c.view.agentNotesShown ? "hide agent notes" : "show agent notes"), group: "View", modes: N, enabled: always, run: (c) => update(c, (v) => ({ ...v, agentNotesShown: !v.agentNotesShown })) },
-  { id: "suppress.undo", agent: { refused: "writes a source file" }, keys: ["u"], label: "undo suppress", group: "Finding", modes: N, enabled: (c) => c.view.suppressed.length > 0, run: undoSuppress },
+  { id: "suppress.undo", agent: { refused: "writes a source file" }, keys: ["u"], label: (c) => (c.view.undo.at(-1)?.kind === "notes" ? "undo delete" : "undo suppress"), group: "Finding", modes: ["normal", "thread"], enabled: (c) => c.view.undo.length > 0, run: undoLast },
   { id: "finding.copy", agent: { refused: "overwrites the user's clipboard" }, keys: ["y"], label: "copy path:line", group: "Finding", modes: N, enabled: hasSelection, run: copySelected },
   {
     id: "finding.delegate",
@@ -926,7 +954,9 @@ export const commands: readonly Command[] = [
   { id: "thread.up", agent: "safe", keys: ["k", "up"], label: "previous note", group: "Finding", modes: ["thread"], enabled: always, run: (c) => stepNote(c, -1) },
   { id: "thread.reply", agent: { refused: "writes as the user" }, keys: ["r"], label: "reply", group: "Finding", modes: ["thread"], footer: 1, enabled: (c) => selectedNote(c.store.get(), c.view) !== undefined, run: (c) => { const n = selectedNote(c.store.get(), c.view); if (n) openComposer(c, n.findingId, n.id) } },
   { id: "thread.resolve", agent: { refused: "changes the user's thread" }, keys: ["R"], label: (c) => (threadOf(c)?.resolvedAt ? "reopen" : "resolve"), group: "Finding", modes: ["thread"], footer: 2, enabled: (c) => threadOf(c) !== undefined, run: toggleResolved },
-  { id: "thread.delete", agent: { refused: "deletes the user's note" }, keys: ["x"], label: "delete", group: "Finding", modes: ["thread"], footer: 4, enabled: (c) => selectedNote(c.store.get(), c.view)?.author === "user", run: deleteNote },
+  { id: "thread.delete", agent: { refused: "deletes the user's note" }, keys: ["x"], label: "delete", group: "Finding", modes: ["thread"], footer: 4, enabled: (c) => selectedNote(c.store.get(), c.view)?.author === "user", run: askDelete },
+  { id: "confirm.delete", agent: { refused: "deletes the user's note" }, keys: ["y"], label: "delete", group: "Finding", modes: ["confirm"], footer: 1, enabled: always, run: (c) => deleteNote(c, c.view.confirmDelete ?? "") },
+  { id: "confirm.cancel", agent: "safe", keys: ["escape", "n"], label: "keep", group: "Finding", modes: ["confirm"], footer: 2, enabled: always, run: (c) => (update(c, (v) => ({ ...v, confirmDelete: undefined })), toast(c, "kept")) },
   { id: "thread.close", agent: "safe", keys: ["escape"], label: "back to the list", group: "Finding", modes: ["thread"], footer: 6, enabled: always, run: (c) => update(c, (v) => ({ ...v, thread: undefined })) },
   { id: "composer.save", agent: { refused: "writes as the user" }, keys: ["ctrl+s"], label: "save", group: "Finding", modes: ["composer"], footer: 1, enabled: always, run: saveComment },
   { id: "composer.newline", agent: "safe", keys: ["enter"], label: "new line", group: "Finding", modes: ["composer"], footer: 2, enabled: always, run: (c) => typeComment(c, `${c.view.composer?.text ?? ""}\n`) },
@@ -979,7 +1009,7 @@ export const commands: readonly Command[] = [
   { id: "help.bottom", agent: "safe", keys: ["G"], label: "bottom", group: "App", modes: ["help"], enabled: always, run: (c) => scrollHelp(c, Infinity) },
   { id: "help.close", agent: "safe", keys: ["?", "escape"], label: "close", group: "App", modes: ["help"], footer: 1, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
   { id: "app.quit", agent: { refused: "closes the user's session" }, keys: ["q"], label: "quit", group: "App", modes: ["normal", "help", "thread"], footer: 7, enabled: always, run: quit },
-  { id: "app.interrupt", agent: { refused: "closes the user's session" }, keys: ["ctrl+c"], label: "quit", group: "App", modes: ["normal", "help", "menu", "themes", "filter", "palette", "composer", "agents", "thread", "ignore"], enabled: always, run: quit },
+  { id: "app.interrupt", agent: { refused: "closes the user's session" }, keys: ["ctrl+c"], label: "quit", group: "App", modes: ["normal", "help", "menu", "themes", "filter", "palette", "composer", "agents", "thread", "ignore", "confirm"], enabled: always, run: quit },
 ]
 
 function tableOf(ctx: Ctx): readonly Command[] {
@@ -1070,7 +1100,7 @@ export function dispatchKey(key: Key, ctx: Ctx): { handled: boolean; done: Promi
   if (prefix !== undefined) startSequence(ctx, prefix)
   if (!cmd) {
     // Overlays and thread mode are modal: a key they do not bind does nothing behind them.
-    if (prefix !== undefined || mode === "palette" || mode === "composer" || mode === "agents" || mode === "thread" || mode === "ignore") {
+    if (prefix !== undefined || mode === "palette" || mode === "composer" || mode === "agents" || mode === "thread" || mode === "ignore" || mode === "confirm") {
       return { handled: true, done: Promise.resolve() }
     }
     // Menu and help are modal: a key they do not bind closes the menu and does nothing else.
