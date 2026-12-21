@@ -385,6 +385,8 @@ function runText(r: RunState): string {
   }
 }
 
+const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`
+
 function formatInfo(i: SessionInfo): string {
   return [
     `Session: ${i.id}`,
@@ -392,7 +394,7 @@ function formatInfo(i: SessionInfo): string {
     `Engine:  ${i.engine}`,
     `PID:     ${i.pid}`,
     `Run:     ${runText(i.run)}`,
-    `Counts:  ${i.findings} findings, ${i.fixed} fixed, ${i.notes} notes (${i.openComments} open comments), ${i.marks} marks`,
+    `Counts:  ${i.findings} findings, ${i.fixed} fixed, ${count(i.notes, "note")} (${count(i.openComments, "open comment")}), ${count(i.marks, "mark")}`,
     `Focus:   ${i.focus ?? "-"}`,
     ...(i.audit ? [`Audit:   ${auditText(i.audit)}`] : []),
   ].join("\n")
