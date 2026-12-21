@@ -11,7 +11,21 @@ export interface AgentPane {
   block: string
   agent: AgentName
   label: string
+  /** The agent's working directory; the picker lists panes in the project first. */
+  cwd: string
+  /**
+   * What the agent last reported through Rex (OSC 7501), e.g. "working",
+   * "blocked" or "done"; undefined when it reports nothing. A "working"
+   * pane is someone's running session.
+   */
+  state?: string
+  /** The agent's own title for its task, when it reports one. */
+  title?: string
+  /** Its input line: "empty", "draft" (unsent text the user typed) or "unknown" (not found on screen). */
+  input: InputState
 }
+
+export type InputState = "empty" | "draft" | "unknown"
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v)
@@ -33,17 +47,62 @@ function str(o: Record<string, unknown>, key: string): string {
 /**
  * The agent a block's foreground process is, from `rex block call process`.
  * pi runs as node with argv0 "pi"; Claude Code's binary is named after its
- * version, so argv0 and the invoked path come first (measured 2026-12-21).
+ * version, so script, argv0 and the invoked path come before the name
+ * (Rex's own order for labelling a process; measured 2026-12-21).
  */
 export function agentOf(processReply: unknown): { agent: AgentName; cwd: string } | undefined {
   const fg = isObject(processReply) ? processReply["foreground"] : undefined
   if (!isObject(fg)) return undefined
-  for (const key of ["argv0", "invoked_path", "name", "path"]) {
-    const word = basename(str(fg, key))
+  for (const key of ["script", "argv0", "invoked_path", "name", "path"]) {
+    const word = basename(str(fg, key)).replace(/\.[cm]?js$/, "")
     const agent = AGENT_NAMES.find((a) => a === word)
     if (agent) return { agent, cwd: str(fg, "cwd") }
   }
   return undefined
+}
+
+/** The newest status from `rex block call program_status`. */
+export function statusOf(reply: unknown): { state?: string; title?: string } {
+  const records = isObject(reply) && Array.isArray(reply["records"]) ? reply["records"] : []
+  let best: Record<string, unknown> | undefined
+  for (const r of records) if (isObject(r) && (!best || str(r, "updated_at") > str(best, "updated_at"))) best = r
+  if (!best) return {}
+  const out: { state?: string; title?: string } = {}
+  if (str(best, "state")) out.state = str(best, "state")
+  if (str(best, "title")) out.title = str(best, "title")
+  return out
+}
+
+/** A rule an agent draws around its input: a run of ─ or ━, or a box edge. */
+function isRule(line: string): boolean {
+  const t = line.trim()
+  return /^[╭╰├┌└]/.test(t) || (/^[─━]/.test(t) && (t.match(/[─━]/g)?.length ?? 0) >= 10)
+}
+
+/**
+ * The text in an agent's input box on a captured screen: "" when empty,
+ * undefined when no box is found. pi and agy draw the input between two
+ * full-width rules (measured 2026-12-21); Claude Code draws a box or rules
+ * (inferred). Border bars and a leading prompt sign are not text. A
+ * placeholder hint reads as a draft, which errs on the side of not sending.
+ */
+export function inputDraft(screen: string): string | undefined {
+  const lines = screen.replace(/\s+$/, "").split("\n")
+  const rules: number[] = []
+  for (let i = lines.length - 1; i >= 0 && rules.length < 2; i--) if (isRule(lines[i] ?? "")) rules.push(i)
+  const [bottom, top] = rules
+  if (bottom === undefined || top === undefined) return undefined
+  return lines
+    .slice(top + 1, bottom)
+    .map((l) => l.replace(/^\s*[│┃|]?\s*([>›❯]\s?)?/, "").replace(/\s*[│┃|]\s*$/, "").trim())
+    .filter((l) => l !== "")
+    .join("\n")
+}
+
+async function readInput(block: string, run: Runner): Promise<{ state: InputState; draft: string }> {
+  const draft = inputDraft(await run(["rex", "capture", "-b", block, "--trim"]).catch(() => ""))
+  if (draft === undefined) return { state: "unknown", draft: "" }
+  return { state: draft === "" ? "empty" : "draft", draft }
 }
 
 /** Panes in Vallow's Rex session whose foreground process is a coding agent; [] outside Rex. */
@@ -60,17 +119,36 @@ export async function listAgentPanes(env: NodeJS.ProcessEnv = process.env, run: 
       // A block that is not a terminal, or that closed meanwhile, has no process: skip it.
       const found = agentOf(parseJson(await run(["rex", "block", "call", "-b", block, "process"]).catch(() => "")))
       if (!found) return undefined
+      const [status, input] = await Promise.all([
+        run(["rex", "block", "call", "-b", block, "program_status"]).then((t) => statusOf(parseJson(t)), () => ({})),
+        readInput(block, run),
+      ])
       // An unnamed pane reports Rex's default label "shell" (measured 2026-12-21): name it by its folder.
       const named = str(b, "label")
       const label = named && named !== "shell" ? named : basename(found.cwd) || found.agent
-      return { block, agent: found.agent, label }
+      return { block, agent: found.agent, label, cwd: found.cwd, ...status, input: input.state }
     }),
   )
   return panes.filter((p): p is AgentPane => p !== undefined)
 }
 
-/** Types the prompt into the pane and presses enter. Rejects when the pane is gone. */
+function quoted(draft: string): string {
+  const one = draft.replace(/\s+/g, " ")
+  return one.length > 30 ? `${one.slice(0, 29)}…` : one
+}
+
+/**
+ * Types the prompt into the pane and presses enter. Rex types after any
+ * text already in the agent's input, so it sends nothing, and clears
+ * nothing, while that input holds a draft or cannot be read; the error is
+ * the reason for the user. Rejects too when the pane is gone or runs no agent.
+ */
 export async function sendComments(block: string, prompt: string, run: Runner = runCommand): Promise<void> {
+  const found = agentOf(parseJson(await run(["rex", "block", "call", "-b", block, "process"])))
+  if (!found) throw new Error("the pane no longer runs an agent")
+  const input = await readInput(block, run)
+  if (input.state === "draft") throw new Error(`${found.agent} has an unsent draft ("${quoted(input.draft)}"); send or clear it there first`)
+  if (input.state === "unknown") throw new Error(`cannot find ${found.agent}'s input line; use copy prompt instead`)
   // One line: a newline would submit a half-typed message in most agents.
   const line = prompt.replace(/\s*\n\s*/g, " ")
   await run(["rex", "block", "send", "-b", block, "--", line])
