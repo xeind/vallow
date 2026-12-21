@@ -2,9 +2,12 @@
 // under it. A resolved thread draws dim behind a ✓. Detail and the notes
 // column both draw them; thread mode marks the selected note.
 import { type Frame, type Rect, text, widthOf, wrap } from "tui"
-import type { Note } from "../../core/types.ts"
+import { isDegraded, type Note, type Session } from "../../core/types.ts"
+import { threadNotes, type ViewState } from "../state.ts"
 import { ink, type Role } from "../theme/roles.ts"
+import { lastSeen } from "./delegation.ts"
 import { ago } from "./detail.ts"
+import { cloneNames, show } from "./model.ts"
 
 export interface ThreadOptions {
   /** Notes in thread order (threadNotes). */
@@ -72,4 +75,39 @@ export function drawThread(frame: Frame, box: Rect, y: number, end: number, o: T
     }
   }
   return { hidden: first, y }
+}
+
+/**
+ * Findings that left the result but still carry comment threads, newest
+ * activity first. None on a degraded run, where a finding may be missing
+ * only because fallow could not read its file.
+ */
+export function goneThreads(s: Session, v: ViewState): string[] {
+  if (!s.result || isDegraded(s.result)) return []
+  const live = new Set(s.result.findings.map((f) => f.id))
+  const out: string[] = []
+  for (const n of [...s.notes].reverse()) {
+    if (live.has(n.findingId) || out.includes(n.findingId)) continue
+    if (threadNotes(s, v, n.findingId).length > 0) out.push(n.findingId)
+  }
+  return out
+}
+
+/** The name of a finding that left the result: as last seen in this run, else its first comment's words. */
+export function goneName(s: Session, v: ViewState, findingId: string): string {
+  const f = lastSeen(findingId)
+  if (f) return show({ finding: f, at: f.at, depth: 0 }, cloneNames(s)).title
+  const first = threadNotes(s, v, findingId)[0]?.body.split("\n")[0]
+  return first ? `“${first}”` : findingId
+}
+
+/** "✓ 2 answered on fixed findings", with "✎ 1 open" first while any wait. */
+export function goneSummary(s: Session, v: ViewState): { text: string; open: boolean } | undefined {
+  const ids = goneThreads(s, v)
+  if (ids.length === 0) return undefined
+  const roots = ids.flatMap((id) => threadNotes(s, v, id).filter((n) => n.replyTo === undefined))
+  const open = roots.filter((n) => n.resolvedAt === undefined).length
+  const done = roots.length - open
+  const parts = [...(open > 0 ? [`✎ ${open} open`] : []), ...(done > 0 ? [`✓ ${done} answered`] : [])]
+  return { text: `${parts.join(", ")} on fixed findings`, open: open > 0 }
 }

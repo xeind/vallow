@@ -130,23 +130,25 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
   for (const h of fitHints(c.hints, limit - x)) {
     const keys = h.keys[0] ?? ""
     x = text(frame, x, r.y, ` ${keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), r)
-    x = text(frame, x, r.y, ` ${h.label}  `, ink(frame, { fg: "dim" }), r)
+    x = text(frame, x, r.y, h.label ? ` ${h.label}  ` : " ", ink(frame, { fg: "dim" }), r)
   }
   if (msgW > 0) text(frame, r.x + r.columns - 1 - msgW, r.y, truncate(msg, msgW), ink(frame, { fg: role }), r)
 }
 
-const hintWidth = (h: HelpEntry): number => widthOf(h.keys[0] ?? "") + 2 + widthOf(h.label) + 3
+const hintWidth = (h: HelpEntry): number => widthOf(h.keys[0] ?? "") + 2 + (h.label ? widthOf(h.label) + 3 : 1)
 /** Keys that lead to every other key: they drop last. */
 const lasting = (h: HelpEntry): boolean => h.keys.some((k) => k === "?" || k === "esc")
 
 /**
- * The hints that fit in `room` columns, in their table order. Each drops
- * whole, the lowest place first, and `?` and `esc` only when nothing else
- * is left to drop.
+ * The hints that fit in `room` columns, in their table order. First `esc`
+ * loses its label, which everyone knows; then hints drop whole, the lowest
+ * place first, and `?` and `esc` only when nothing else is left to drop.
  */
 export function fitHints(hints: readonly HelpEntry[], room: number): HelpEntry[] {
+  const width = (hs: readonly HelpEntry[]) => hs.reduce((n, h) => n + hintWidth(h), 0)
+  if (width(hints) > room) hints = hints.map((h) => (h.keys[0] === "esc" ? { ...h, label: "" } : h))
   const keep = new Set(hints)
-  const used = () => [...keep].reduce((n, h) => n + hintWidth(h), 0)
+  const used = () => width([...keep])
   const order = [...hints.filter((h) => !lasting(h)).reverse(), ...hints.filter(lasting).reverse()]
   for (const h of order) {
     if (used() <= room) break

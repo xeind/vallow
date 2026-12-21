@@ -20,14 +20,19 @@ export function workOf(s: Session): Map<string, RowWork> {
   return out
 }
 
-// The last finding seen for each delegated id: once the agent fixes it, the
-// result no longer has it, and the ghost row is drawn from this.
+// The last finding seen for each id handed to an agent or carrying notes,
+// for the ghost row and a fixed finding's thread once the result drops it.
 const seen = new Map<string, Finding>()
 
-export function rememberDelegated(s: Session): void {
-  const ids = new Set(s.delegations.flatMap((d) => d.findingIds))
+export function rememberTracked(s: Session): void {
+  const ids = new Set([...s.delegations.flatMap((d) => d.findingIds), ...s.notes.map((n) => n.findingId)])
   if (ids.size === 0) return
   for (const f of s.result?.findings ?? []) if (ids.has(f.id)) seen.set(f.id, f)
+}
+
+/** The finding as last seen in this run, or undefined (it left before Vallow started). */
+export function lastSeen(id: string): Finding | undefined {
+  return seen.get(id)
 }
 
 export interface Ghost {

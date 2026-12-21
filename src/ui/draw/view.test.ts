@@ -10,7 +10,7 @@ import type { Engine, FlagFinding, RunResult } from "../../core/types.ts"
 import { parseAudit } from "../../engines/audit.ts"
 import { parseReport } from "../../engines/fallow.ts"
 import { type AppDeps, themeControl, vallowApp } from "../app.ts"
-import { initialView, type ViewState } from "../state.ts"
+import { initialView, threadNotes, type ViewState } from "../state.ts"
 import { currentTheme, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
 import { ancestryIdle } from "./ancestry.ts"
 import { alignedRows, wordChanges } from "./compare.ts"
@@ -618,4 +618,40 @@ test("an agent reply toasts where it landed", async () => {
   withThreads(store, "")
   await press()
   assert.ok(t.find("agent replied on PullQuoteCard.tsx:51"), t.screen().at(-1))
+})
+
+test("80×24 thread mode on the user's own reply: x delete shows, esc gives up its label first", async () => {
+  const start = { ...initialView(), panel: "dupes" as const, thread: { findingId: CLONE, index: 0 } }
+  const { store, t, press, v } = setup(80, 24, report(), ROOT, { start })
+  withThreads(store, "")
+  store.dispatch({ type: "note-added", note: { id: "c5", author: "user", findingId: CLONE, body: "Fine.", createdAt: ago(1), replyTo: "c2" } })
+  const mine = threadNotes(store.get(), v.ctx.view, CLONE).findIndex((n) => n.id === "c5")
+  // without the reply's toast, which takes half the line while it shows
+  v.ctx.setView({ ...v.ctx.view, toasts: [], thread: { findingId: CLONE, index: mine } })
+  await press()
+  const status = t.screen().at(-1) ?? ""
+  assert.match(status, / x {2}delete /, status)
+  assert.match(status, / esc /, "esc stays, as a bare key")
+  assert.match(status, /\? {2}help/, "? keeps its label")
+})
+
+test("a fixed finding's threads stay reachable: a line in Detail, and thread mode shows them", async () => {
+  const base = report()
+  const dead = base.findings.find((f) => f.type === "dead-code")
+  assert.ok(dead)
+  const { store, t, press, v } = setup(120, 40, base)
+  store.dispatch({ type: "note-added", note: { id: "q1", author: "user", findingId: dead.id, body: "Is this used by the docs?", createdAt: ago(9) } })
+  store.dispatch({ type: "note-added", note: { id: "a1", author: "agent", findingId: dead.id, body: "No; I moved it to devDependencies.", createdAt: ago(3), replyTo: "q1" } })
+  store.dispatch({ type: "note-resolved", noteId: "q1", at: ago(2) })
+  await press()
+  // the agent's fix: the next run no longer has it, and Dead Code is empty
+  store.dispatch({ type: "run-started", at: T0 + 2000 })
+  store.dispatch({ type: "run-finished", at: T0 + 2100, result: { ...base, findings: base.findings.filter((f) => f.id !== dead.id) } })
+  await press()
+  assert.ok(t.find("✓ 1 answered on fixed findings · t reads them"), t.screen().slice(10, 16).join("\n"))
+  v.ctx.setView({ ...v.ctx.view, thread: { findingId: dead.id, index: 1 } })
+  await press()
+  matchesScreen("gone-thread-120x40", t.screen())
+  assert.ok(t.find(" ✓ fixed  @astrojs/mdx"), "named as last seen")
+  assert.ok(t.find("↳ ◆ agent"), "the agent's answer is there")
 })

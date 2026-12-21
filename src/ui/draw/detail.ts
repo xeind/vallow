@@ -12,7 +12,7 @@ import { drawCompare } from "./compare.ts"
 import { fit } from "./list.ts"
 import { cloneNames, human, show } from "./model.ts"
 import { drawPanel, drawScrollbar, type Segment } from "./panel.ts"
-import { drawThread } from "./thread.ts"
+import { drawThread, goneName, goneSummary, goneThreads } from "./thread.ts"
 
 const KEY_W = 12
 
@@ -129,6 +129,16 @@ export function ago(iso: string, now: number): string {
   return `${Math.floor(s / 86400)}d ago`
 }
 
+function drawGoneThread(frame: Frame, box: Rect, c: DetailContext, t: { findingId: string; index: number }): void {
+  const end = box.y + box.rows
+  let y = box.y
+  const hx = text(frame, box.x, y, " ✓ fixed ", ink(frame, { fg: "good", bg: mix(palette.surface, palette.good, 0.2), bold: true }), box)
+  text(frame, hx + 1, y++, fit(goneName(c.session, c.view, t.findingId), box.columns - (hx - box.x) - 1), ink(frame, { fg: "text", bold: true }), box)
+  text(frame, box.x, y++, "fallow no longer reports this finding; its comments stay.", ink(frame, { fg: "dim" }), box)
+  y++
+  drawThread(frame, box, y, end, { notes: threadNotes(c.session, c.view, t.findingId), now: c.now, selected: t.index })
+}
+
 export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   const row = selectedRow(c.session, c.view)
   const area = areaColor(c.view.panel) as `#${string}`
@@ -146,10 +156,20 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   const box = { x: inner.x + 1, y: inner.y, columns: inner.columns - 2, rows: inner.rows }
   const end = box.y + box.rows
   const warnings = (c.session.result?.diagnostics ?? []).filter((d) => d.degradesAnalysis)
+  // thread mode on a finding that left the result: its comments, in place of the selected row
+  const gone = c.view.thread && goneThreads(c.session, c.view).includes(c.view.thread.findingId) ? c.view.thread : undefined
+  if (gone) return drawGoneThread(frame, box, c, gone)
   if (!row || !at) {
     let y = box.y
     if (c.first) y = drawFirst(frame, box, c.first)
     else text(frame, box.x, y++, c.session.result ? "nothing selected" : "", ink(frame, { fg: "dim" }), box)
+    // comments on fixed findings stay reachable from here (review-3 D4)
+    const summary = goneSummary(c.session, c.view)
+    if (summary && y + 1 < end) {
+      y++
+      const x = text(frame, box.x, y, summary.text, ink(frame, { fg: summary.open ? "warn" : "good", bold: true }), box)
+      text(frame, x, y++, " · t reads them", ink(frame, { fg: "dim" }), box)
+    }
     // with nothing to show, fallow's warnings say why the list may be short
     y++
     for (const d of warnings) {

@@ -7,7 +7,7 @@ import { ink, palette } from "../theme/roles.ts"
 import { fit } from "./list.ts"
 import { cloneNames, show } from "./model.ts"
 import { drawPanel } from "./panel.ts"
-import { drawThread } from "./thread.ts"
+import { drawThread, goneName } from "./thread.ts"
 
 export interface NotesContext {
   session: Session
@@ -43,7 +43,7 @@ export function drawNotes(frame: Frame, r: Rect, c: NotesContext): void {
     if (y + 2 >= end) break
     const f = findings.get(id)
     const here = id === selected
-    const name = f ? show({ finding: f, at: f.at, depth: 0 }, names).title : `${id} (gone)`
+    const name = f ? show({ finding: f, at: f.at, depth: 0 }, names).title : `✓ fixed · ${goneName(c.session, c.view, id)}`
     text(frame, box.x, y, here ? "▌" : " ", ink(frame, { fg: "accent" }), box)
     text(frame, box.x + 1, y++, fit(name, box.columns - 1), ink(frame, { fg: f ? "accent" : "dim", bold: here }), box)
     const mode = c.view.thread
