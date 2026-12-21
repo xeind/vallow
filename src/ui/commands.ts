@@ -814,11 +814,18 @@ function goBack(ctx: Ctx): void {
 /**
  * Moves the view to Session.focus whenever a client (an agent, the session
  * CLI) changes it. The first agent move saves the user's place for b.
+ * Also moves off an empty panel when the first result arrives.
  * Returns the function that stops following.
  */
 export function followFocus(ctx: Ctx): () => void {
   let last = ctx.store.get().focus
+  let started = ctx.store.get().result !== undefined
   return ctx.store.subscribe((s) => {
+    // The first result starts on a panel with findings, as emptying one does later (review-5 P22).
+    if (!started && s.result) {
+      started = true
+      if (rowsOf(s, ctx.view).length === 0) focusNextWithRows(ctx)
+    }
     if (s.focus === last) return
     last = s.focus
     if (s.focus === undefined) return
