@@ -11,6 +11,7 @@ import {
   commands,
   dispatchKey,
   followFocus,
+  fuzzyScore,
   KEY_SEQUENCE_MS,
   footerHints,
   helpEntries,
@@ -701,6 +702,21 @@ test(": opens a fuzzy palette; enter runs the best match; q is text there", asyn
   await h.press("enter")
   assert.equal(h.ctx.view.overlay, undefined)
   assert.equal(modeOf(h.ctx.view), "filter", "the command ran as if its key was pressed")
+})
+
+test("review-4 P17: the palette ranks prefixes and word starts first and drops letters spread over words", async () => {
+  const h = await harness()
+  const ids = async (query: string) => {
+    h.ctx.setView({ ...h.ctx.view, overlay: "palette", palette: { query, index: 0 } })
+    return paletteEntries(h.ctx).map((e) => e.id)
+  }
+  assert.deepEqual(await ids("sup"), ["finding.suppress"], "no scroll preview up, up, half page up or previous group")
+  const pre = await ids("pre")
+  assert.ok(pre.indexOf("group.previous") < pre.indexOf("preview.down"), "a label that starts with the query comes first")
+  assert.ok(!pre.includes("run.rerun"), "refresh has no p-r-e start")
+  assert.equal((await ids("sprev"))[0]?.startsWith("preview."), true, "pieces that start words: scroll preview")
+  assert.deepEqual(fuzzyScore("sup", "scroll preview up"), 0)
+  assert.ok(fuzzyScore("sup", "suppress") > fuzzyScore("press", "suppress"), "a prefix beats a run inside the word")
 })
 
 test(": down and up pick a match; escape closes without running", async () => {
