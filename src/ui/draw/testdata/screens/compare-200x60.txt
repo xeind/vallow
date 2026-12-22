@@ -57,4 +57,4 @@
 │                                                                              ││                                                                              ││                                      │
 │                                                                              ││                                                                              ││                                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────────── clone-one.ts ─╯╰──────────────────────────────────────╯
-  ↵  open   ␣  expand   c  show code   .  next pair of copies   ,  previous pair of copies   a  actions   /  filter   r  refresh   ?  help   q  quit
+  ↵  open   i  show all   ␣  expand   c  show code   .  next pair of copies   ,  previous pair of copies   a  actions   /  filter   r  refresh   ?  help   q  quit

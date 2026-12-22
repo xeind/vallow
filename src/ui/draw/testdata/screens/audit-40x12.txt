@@ -9,4 +9,4 @@
 │  useA                                │
 │  Rule unused exports                 │
 ╰─────────────────────────────── b.ts ─╯
-  ↵  open   a  actions   ?  help
+  ↵  open   i  show all   ?  help

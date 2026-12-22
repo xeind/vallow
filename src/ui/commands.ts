@@ -982,9 +982,10 @@ export const commands: readonly Command[] = [
     id: "audit.introduced-only",
     agent: "safe",
     keys: ["i"],
-    label: (c) => (c.view.introducedOnly ? "show inherited too" : "introduced only"),
+    label: (c) => (c.view.introducedOnly ? "show all" : "introduced only"),
     group: "View",
     modes: N,
+    footer: 1.7,
     enabled: inAudit,
     run: (c) => {
       // Stay on the same finding; it only moves when the new list hides it.
@@ -1289,10 +1290,12 @@ export const HINT_IDS = ["cursor.down", "finding.open", "panel.next", "filter.op
 export function hintEntries(ctx: Ctx): HelpEntry[] {
   const table = tableOf(ctx)
   // A row with a thread puts t right after open, where a narrow footer keeps it (review-3 D3).
-  const ids = HINT_IDS.flatMap((id) => (id === "finding.open" ? [id, "thread.open"] : [id]))
+  // So does i in a branch review (review-6 P27).
+  const ids = HINT_IDS.flatMap((id) => (id === "finding.open" ? [id, "thread.open", "audit.introduced-only"] : [id]))
+  const always: readonly string[] = HINT_IDS
   return ids.flatMap((id) => {
     const c = table.find((x) => x.id === id)
-    return c && c.keys.length > 0 && (id !== "thread.open" || c.enabled(ctx)) ? [entry(c, ctx)] : []
+    return c && c.keys.length > 0 && (always.includes(id) || c.enabled(ctx)) ? [entry(c, ctx)] : []
   })
 }
 
