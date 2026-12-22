@@ -159,17 +159,21 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
   const flash = c.motion.flash.at(frame)
   rememberTracked(session)
   const stacked = l.bucket === "narrow"
+  // stacked thread mode: the thread needs every row, and its keys do not act on the list (review-6 G1)
+  const threadOnly = stacked && v.thread !== undefined
+  const detail = threadOnly ? { ...l.detail, y: l.header.y + 1, rows: l.status.y - l.header.y - 1 } : l.detail
   for (const p of PANELS) {
-    if (stacked && p !== v.panel) continue
+    if (stacked && (p !== v.panel || threadOnly)) continue
     drawAreaPanel(frame, l.panels[p], p, { session, view: v, flash, now: c.now, tabs: stacked, scrolling: c.scrolling?.panels[p] ?? false, motion: c.motion })
   }
-  drawDetail(frame, l.detail, {
+  drawDetail(frame, detail, {
     session,
     view: v,
     redraw: c.redraw,
     now: c.now,
     scrolling: c.scrolling?.preview ?? false,
     thread: !l.notes,
+    threadFirst: threadOnly,
     ...(c.first ? { first: c.first } : {}),
   })
   if (l.notes) drawNotes(frame, l.notes, { session, view: v, now: c.now })
@@ -200,7 +204,7 @@ export function view(frame: Frame, session: Session, v: ViewState, c: ViewContex
     }, enter)
   if (v.overlay === "ignore") drawEdits(frame, "Ignore in the fallow config", ignoreLines(v.ignorePicker), enter)
   if (v.overlay === "fix") drawEdits(frame, "Fix with fallow", fixLines(v.fix), enter)
-  if (v.overlay === "composer" && v.composer) drawComposer(frame, l.detail, composerBox(session, v.composer), enter)
+  if (v.overlay === "composer" && v.composer) drawComposer(frame, detail, composerBox(session, v.composer), enter)
   if (v.overlay === "agents") {
     const open = openUserThreads(session).length
     drawChooser(frame, {

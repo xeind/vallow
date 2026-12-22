@@ -1,0 +1,12 @@
+ ◆ vallow  proje…  ✓ 8 findings · 41 ms
+╭─ …/blog/PullQuoteCard.tsx:51 ────────╮
+│  PullQuoteCard.tsx:51 ↔ HeroSectio…  │
+│ Comments 3 · 1 earlier               │
+│▌✎ you  30m ago                       │
+│ │ Why do these two differ at all?    │
+│ │ Pick one.                          │
+│   ↳ ◆ agent  10m ago                 │
+│   │ HeroSection's copy adds an       │
+│   │ aria-label; I will keep that     │
+╰────────────────── PullQuoteCard.tsx ─╯
+  thread  r reply R resolve x esc back
