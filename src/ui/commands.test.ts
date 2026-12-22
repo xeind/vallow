@@ -1256,6 +1256,18 @@ test("review-5 P22: when the first result leaves the focused panel empty, the vi
   stop()
 })
 
+test("review-6 P27: in a branch review the footer and the first-run hint offer i, named for what it shows next", async () => {
+  const h = await harness({ audit: branch })
+  const chips = () => footerHints(h.ctx).map((e) => `${e.keys[0]} ${e.label}`)
+  assert.deepEqual(chips().slice(0, 2), ["↵ open", "i show all"])
+  assert.deepEqual(hintEntries(h.ctx).map((e) => e.id).slice(0, 3), ["cursor.down", "finding.open", "audit.introduced-only"])
+  await h.press("i")
+  assert.ok(chips().includes("i introduced only"))
+  const plain = await harness()
+  assert.ok(!footerHints(plain.ctx).some((e) => e.id === "audit.introduced-only"), "no i outside a branch review")
+  assert.ok(!hintEntries(plain.ctx).some((e) => e.id === "audit.introduced-only"))
+})
+
 test("thread mode is modal: list keys do not move the list behind it", async () => {
   const h = await harness()
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))
