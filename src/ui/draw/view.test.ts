@@ -747,15 +747,14 @@ for (const [w, h] of [[80, 24], [60, 16], [40, 12]] as const) {
     withThreads(store, "")
     await press()
     const s = t.screen().join("\n")
-    if (h > 12) {
-      matchesScreen(`thread-${w}x${h}`, t.screen())
-      assert.ok(s.includes("Why do these two"), "the user's comment")
-      assert.ok(s.includes("↳ ◆ agent"), "the agent's answer")
-      assert.ok(!s.includes("Tokens"), "no stats in thread mode")
-    }
+    matchesScreen(`thread-${w}x${h}`, t.screen())
+    assert.ok(s.includes("Why do these"), "the user's comment")
+    if (h > 12) assert.ok(s.includes("↳ ◆ agent"), "the agent's answer")
+    assert.ok(!s.includes("Tokens"), "no stats in thread mode")
     const status = t.screen().at(-1) ?? ""
     for (const key of [/ r /, / R /, / x /, / esc\b/]) assert.match(status, key)
     if (w >= 60) assert.match(status, / esc {2}back\b/)
+    else assert.match(status, /r reply R resolve x esc back/, "at 40 columns the keys pack tight and keep most labels")
   })
 }
 
@@ -807,4 +806,17 @@ test("in the list a toast leaves room for the first three keys and ?", async () 
   const status = t.screen().at(-1) ?? ""
   assert.ok(v.ctx.view.toasts.length > 0, "a toast is up")
   for (const want of [" ↵  open ", " t  comments ", " ?  help "]) assert.ok(status.includes(want), `${want} in ${status}`)
+})
+
+test("in a branch review, chips for groups with nothing introduced drop out; i brings them back", async () => {
+  const base = report()
+  const added = base.findings.find((f) => f.type === "complexity")
+  assert.ok(added)
+  const { t, press } = setup(120, 30, { ...base, audit: { base: "main", verdict: "warn", changedFiles: 3, introduced: [added.id] } })
+  await press("3")
+  const s = t.screen().join("\n")
+  assert.doesNotMatch(s, /Hotspots 0/, "no 0 chip")
+  assert.match(s, /Complex Functions 1/)
+  await press("i")
+  assert.match(t.screen().join("\n"), /Hotspots 2/, "i lists every finding, so every group shows")
 })

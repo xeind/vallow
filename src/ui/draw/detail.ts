@@ -66,6 +66,8 @@ export interface DetailContext {
   scrolling?: boolean
   /** False when the notes column shows the thread instead. */
   thread?: boolean
+  /** Thread mode shows the thread alone, whatever the height: the stacked layout. */
+  threadFirst?: boolean
   /** What to say instead of an empty list (ux's firstScreen), with the user's keys for its next steps. */
   first?: { screen: FirstScreen; next: { keys: string; label: string }[] }
 }
@@ -220,7 +222,7 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   // thread mode in a short Detail (the stacked layout): the thread takes the
   // place of the stats and the code, so the comments can be read (review-5 F1)
   const threadMode = c.view.thread?.findingId === row.finding.id ? c.view.thread : undefined
-  if (threadMode && box.rows < THREAD_FIRST_BELOW) {
+  if (threadMode && (c.threadFirst || box.rows < THREAD_FIRST_BELOW)) {
     const notes = threadNotes(c.session, c.view, row.finding.id)
     y += 1
     if (y + 1 >= end || notes.length === 0) return

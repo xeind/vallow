@@ -127,32 +127,50 @@ export function drawStatus(frame: Frame, r: Rect, c: StatusContext): void {
   let x = r.x + 1
   // the mode badge never drops: it says where keys go
   if (c.mode) x = text(frame, x, r.y, ` ${c.mode} `, ink(frame, { fg: "surface", bg: "accent", bold: true }), r) + 1
-  // like the mode, the open count never drops: it is what the user is waiting on
-  if (c.open) x = text(frame, x, r.y, `✎ ${count(c.open)} open`, ink(frame, { fg: "warn", bold: true }), r) + 2
-  if (c.gone) {
+  // In a mode its keys are the only way on (review-4 P20, review-6 G1): the
+  // counts, which describe the list, give way before any key loses its label,
+  // then the hints pack tighter. In the list the counts always show, and the
+  // toast keeps up to half the line but never the room of the first three
+  // keys and `?`.
+  const msgFull = widthOf(msg)
+  const counts = (c.open ? widthOf(`✎ ${count(c.open)} open`) + 2 : 0) + (c.gone ? widthOf(c.gone.short) + (c.gone.degraded ? 16 : 0) + 2 : 0)
+  let showCounts = true
+  let tight = false
+  let hints: HelpEntry[]
+  if (c.mode) {
+    const own = c.hints.filter((h) => !EVERYWHERE.has(h.id)).map((h) => h.id)
+    // every key of the mode still there, each with its label
+    const whole = (hs: HelpEntry[]) => own.every((id) => hs.some((h) => h.id === id && h.label))
+    const tries: [boolean, boolean][] = [[true, false], [false, false], [false, true]]
+    const fitWith = ([withCounts, tighter]: [boolean, boolean]) => fitHints(c.hints, Math.max(0, end - x - (withCounts ? counts : 0)), true, tighter)
+    const pick = tries.find((t) => whole(fitWith(t))) ?? [false, true]
+    ;[showCounts, tight] = pick
+    hints = fitWith(pick)
+  } else {
+    const room = Math.max(0, end - x - counts)
+    const core = c.hints.filter((h, i) => i < 3 || lasting(h)).reduce((n, h) => n + hintWidth(h), 0)
+    const reserve = msgFull === 0 ? 0 : Math.max(0, Math.min(msgFull + 2, Math.floor(r.columns / 2), room - core))
+    hints = fitHints(c.hints, room - reserve)
+  }
+  if (showCounts && c.open) x = text(frame, x, r.y, `✎ ${count(c.open)} open`, ink(frame, { fg: "warn", bold: true }), r) + 2
+  if (showCounts && c.gone) {
     x = text(frame, x, r.y, c.gone.short, ink(frame, { fg: c.gone.answered > 0 ? "good" : "warn", bold: true }), r)
     if (c.gone.degraded) x = text(frame, x, r.y, " · may come back", ink(frame, { fg: "dim" }), r)
     x += 2
   }
-  // In a mode its keys are the only way on, so they fit first and the toast
-  // takes what is left (review-4 P20). In the list the toast keeps up to half
-  // the line, but never the room of the first three keys and `?`.
-  const msgFull = widthOf(msg)
-  const room = Math.max(0, end - x)
-  const core = c.hints.filter((h, i) => i < 3 || lasting(h)).reduce((n, h) => n + hintWidth(h), 0)
-  const reserve = msgFull === 0 || c.mode ? 0 : Math.max(0, Math.min(msgFull + 2, Math.floor(r.columns / 2), room - core))
-  const hints = fitHints(c.hints, room - reserve, c.mode !== "")
   for (const h of hints) {
     const keys = h.keys[0] ?? ""
-    x = text(frame, x, r.y, ` ${keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), r)
-    x = text(frame, x, r.y, h.label ? ` ${h.label}  ` : " ", ink(frame, { fg: "dim" }), r)
+    x = text(frame, x, r.y, tight ? keys : ` ${keys} `, ink(frame, { fg: "accent", bg: "surface", bold: true }), r)
+    x = text(frame, x, r.y, h.label ? (tight ? ` ${h.label} ` : ` ${h.label}  `) : " ", ink(frame, { fg: "dim" }), r)
   }
   const msgW = Math.min(msgFull, Math.floor(r.columns / 2), end - x - 1)
   // a toast cut to a stub says nothing: below 8 columns it waits for room
   if (msgW >= Math.min(8, msgFull)) text(frame, end - msgW, r.y, truncate(msg, msgW), ink(frame, { fg: role }), r)
 }
 
-const hintWidth = (h: HelpEntry): number => widthOf(h.keys[0] ?? "") + 2 + (h.label ? widthOf(h.label) + 3 : 1)
+/** Columns a hint takes: " r " " reply  " normally; "r" " reply " packed tight. */
+const hintWidth = (h: HelpEntry, tight = false): number =>
+  widthOf(h.keys[0] ?? "") + (tight ? (h.label ? widthOf(h.label) + 2 : 1) : 2 + (h.label ? widthOf(h.label) + 3 : 1))
 /** Commands that work in every mode; in a mode they make room for its own keys first. */
 const EVERYWHERE = new Set(["help.open", "app.quit", "app.interrupt"])
 /** Keys that lead to every other key: they drop last. */
@@ -163,8 +181,8 @@ const lasting = (h: HelpEntry): boolean => h.keys.some((k) => k === "?" || k ===
  * drops first, `?` and `esc` last. In a mode its own keys outrank the rest:
  * `?` and `q` go, labels shorten to a word ("esc back"), then go.
  */
-export function fitHints(hints: readonly HelpEntry[], room: number, inMode = false): HelpEntry[] {
-  const width = (hs: readonly HelpEntry[]) => hs.reduce((n, h) => n + hintWidth(h), 0)
+export function fitHints(hints: readonly HelpEntry[], room: number, inMode = false, tight = false): HelpEntry[] {
+  const width = (hs: readonly HelpEntry[]) => hs.reduce((n, h) => n + hintWidth(h, tight), 0)
   const firstWord = (h: HelpEntry): HelpEntry => ({ ...h, label: h.label.split(" ")[0] ?? "" })
   let list = [...hints]
   if (inMode) {

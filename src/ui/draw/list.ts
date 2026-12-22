@@ -35,9 +35,12 @@ function chips(frame: Frame, r: Rect, session: Session, view: ViewState, panel: 
   const groups = shownGroups(session, view, panel)
   if (groups.length === 0) return
   const on = focused ? ("selection" as const) : ("surface" as const)
+  // a branch review lists only what the branch introduced: a group with none of it says nothing (review-6 P26)
+  const reviewing = view.introducedOnly && session.result?.audit !== undefined
   const parts = groups.map((g, i): Segment[] => {
     const { count, worst } = groupSummary(g)
     const sev = severityColor(worst)
+    if (reviewing && count === 0 && i !== active) return []
     if (i === active)
       return [
         { text: ` ${chipTitle(g)} `, style: ink(frame, { fg: focused ? "onSelection" : "text", bg: on, bold: true }) },
