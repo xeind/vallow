@@ -34,6 +34,16 @@ test("panel, folds, filter and compare come back per project", () => {
   assert.equal(startView("/new", path).panel, "dead-code")
 })
 
+test("audit 11: comment drafts come back per project; a damaged one is dropped", () => {
+  const path = fresh()
+  const v = startView("/p", path)
+  rememberView("/p", path, { ...v, drafts: { alpha: "half a thought" } })
+  assert.deepEqual(startView("/p", path).drafts, { alpha: "half a thought" })
+  assert.deepEqual(startView("/q", path).drafts, {})
+  writeFileSync(path, JSON.stringify({ projects: { "/p": { panel: "dupes", drafts: { a: 1, b: "kept" } } } }))
+  assert.deepEqual(startView("/p", path).drafts, { b: "kept" })
+})
+
 test("a broken state file is the empty state, and the next save repairs it", () => {
   const path = fresh()
   writeFileSync(path, "{ not json")

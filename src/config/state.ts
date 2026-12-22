@@ -12,6 +12,8 @@ export interface ProjectState {
   expanded: string[]
   filter: string
   compare?: { findingId: string; pair: number }
+  /** Unsent comment texts, by the id of the finding or note they answer. */
+  drafts?: Record<string, string>
 }
 
 export interface UiState {
@@ -34,6 +36,13 @@ const PANELS: readonly string[] = ["dead-code", "dupes", "health"]
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)
 const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : [])
 
+/** The string values of an object, or undefined when it has none. */
+function texts(x: unknown): Record<string, string> | undefined {
+  if (!isRecord(x)) return undefined
+  const kept = Object.entries(x).filter((e): e is [string, string] => typeof e[1] === "string")
+  return kept.length ? Object.fromEntries(kept) : undefined
+}
+
 function project(x: unknown): ProjectState | undefined {
   if (!isRecord(x) || typeof x["panel"] !== "string" || !PANELS.includes(x["panel"])) return undefined
   const p: ProjectState = {
@@ -45,6 +54,8 @@ function project(x: unknown): ProjectState | undefined {
   if (isRecord(c) && typeof c["findingId"] === "string" && typeof c["pair"] === "number") {
     p.compare = { findingId: c["findingId"], pair: c["pair"] }
   }
+  const drafts = texts(x["drafts"])
+  if (drafts) p.drafts = drafts
   return p
 }
 
@@ -66,11 +77,8 @@ export function loadState(path: string): UiState {
       if (p) state.projects[root] = p
     }
   }
-  const panes = raw["agentPanes"]
-  if (isRecord(panes)) {
-    const kept = Object.entries(panes).filter((e): e is [string, string] => typeof e[1] === "string")
-    if (kept.length) state.agentPanes = Object.fromEntries(kept)
-  }
+  const panes = texts(raw["agentPanes"])
+  if (panes) state.agentPanes = panes
   return state
 }
 

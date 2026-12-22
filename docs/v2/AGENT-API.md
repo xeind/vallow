@@ -60,13 +60,15 @@ refused until someone adds it to the list.
 
 | Allowed (command ids) | Refused, and why |
 | --- | --- |
-| `panel.*`, `group.*`, `cursor.*`, `preview.*`, `clone.fold`, `help.open`, `help.close`, `filter.open`, `filter.clear`, `filter.cancel`, `filter.erase`, `menu.close` | `finding.open`, `menu.open-editor` (enter, o): hand the terminal to `$EDITOR` |
+| `panel.*`, `group.*`, `cursor.*`, `preview.*`, `clone.fold`, `help.open`, `help.close`, `filter.clear`, `filter.cancel`, `filter.erase`, `menu.close` | `finding.open`, `menu.open-editor` (enter, o): hand the terminal to `$EDITOR` |
 | | `finding.suppress`, `menu.suppress`, `suppress.undo` (s, u): write source files |
 | | `finding.copy`, `menu.copy` (y): overwrite the user's clipboard |
 | | `app.quit` (q, ctrl+c): close the user's session |
 | | `run.rerun` (r), `watch.toggle` (w): use `vallow session rerun` instead, which waits and reports |
 | | `filter.keep` (enter): shares its key with `finding.open` |
+| | `filter.open` (/), `palette.open` (:): open a text field, and agents may not type |
 | | every `type` step: in `normal` mode, typing `s` suppresses |
+| | every key while the user types a filter, a `:` command or a comment |
 
 Open choice: allow `type` when the view is in `filter` mode. That needs a
 mode getter from ui. Default: refuse, and revisit if agents need to filter.

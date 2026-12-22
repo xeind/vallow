@@ -103,6 +103,9 @@ export interface Ctx {
 /** Where keys go: an open filter, overlay or menu takes them before the panels. */
 export type Mode = "normal" | "filter" | "menu" | "help" | "palette" | "themes" | "composer" | "agents" | "thread" | "ignore" | "confirm" | "fix"
 
+/** Modes where a printable key is the user's text. */
+export const typesText = (m: Mode): boolean => m === "filter" || m === "palette" || m === "composer"
+
 export type CommandGroup = "Panels" | "Move" | "Finding" | "View" | "App"
 
 export interface Command {
@@ -927,6 +930,8 @@ function scrollHelp(ctx: Ctx, delta: number): void {
 
 function quit(ctx: Ctx): void {
   stopWatch(ctx)
+  // ctrl+c quits from the composer too
+  keepDraft(ctx)
   if (ctx.statePath) {
     try {
       rememberView(ctx.store.get().root, ctx.statePath, ctx.view)
@@ -1087,7 +1092,7 @@ export const commands: readonly Command[] = [
   { id: "ignore.close", agent: "safe", keys: ["escape"], label: "cancel", group: "Finding", modes: ["ignore"], footer: 2, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
 
   // View
-  { id: "filter.open", agent: "safe", keys: ["/"], label: "filter", group: "View", modes: N, footer: 4, enabled: always, run: (c) => setFilter(c, "", true) },
+  { id: "filter.open", agent: { refused: "opens a text field, and agents may not type" }, keys: ["/"], label: "filter", group: "View", modes: N, footer: 4, enabled: always, run: (c) => setFilter(c, "", true) },
   { id: "filter.clear", agent: "safe", keys: ["escape"], label: "clear filter", group: "View", modes: N, enabled: (c) => c.view.filter.text !== "", run: (c) => setFilter(c, "", false) },
   { id: "filter.keep", agent: "safe", keys: ["enter"], label: "keep", group: "View", modes: ["filter"], footer: 1, enabled: always, run: (c) => setFilter(c, c.view.filter.text, false) },
   { id: "filter.cancel", agent: "safe", keys: ["escape"], label: "clear", group: "View", modes: ["filter"], footer: 2, enabled: always, run: (c) => setFilter(c, "", false) },
@@ -1101,7 +1106,7 @@ export const commands: readonly Command[] = [
   { id: "themes.up", agent: "safe", keys: ["k", "up"], label: "previous theme", group: "View", modes: ["themes"], enabled: always, run: (c) => stepTheme(c, -1) },
   { id: "themes.keep", agent: { refused: "writes the user's config" }, keys: ["enter"], label: "keep", group: "View", modes: ["themes"], footer: 1, enabled: always, run: keepTheme },
   { id: "themes.cancel", agent: "safe", keys: ["escape"], label: "cancel", group: "View", modes: ["themes"], footer: 2, enabled: always, run: cancelThemes },
-  { id: "palette.open", agent: "safe", keys: [":"], label: "commands", group: "App", modes: N, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: "palette", palette: { query: "", index: 0 } })) },
+  { id: "palette.open", agent: { refused: "opens a text field, and agents may not type" }, keys: [":"], label: "commands", group: "App", modes: N, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: "palette", palette: { query: "", index: 0 } })) },
   { id: "palette.run", agent: { refused: "runs any command, refused ones included" }, keys: ["enter"], label: "run", group: "App", modes: ["palette"], footer: 1, enabled: (c) => paletteEntries(c).length > 0, run: runPalette },
   { id: "palette.close", agent: "safe", keys: ["escape"], label: "close", group: "App", modes: ["palette"], footer: 2, enabled: always, run: (c) => update(c, (v) => ({ ...v, overlay: undefined })) },
   { id: "palette.down", agent: "safe", keys: ["down", "ctrl+n"], label: "next", group: "App", modes: ["palette"], enabled: always, run: (c) => stepPalette(c, 1) },

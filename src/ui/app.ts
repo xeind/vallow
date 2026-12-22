@@ -22,6 +22,7 @@ import {
   paletteEntries,
   runCommand,
   toast,
+  typesText,
 } from "./commands.ts"
 import { planHelp } from "./draw/chrome.ts"
 import { loadSource } from "./draw/code.ts"
@@ -429,7 +430,7 @@ export async function runVallow(deps: VallowDeps): Promise<number> {
     })
 
   // one agent server for the whole run, so `vallow mcp` keeps reaching it across editor hand-offs
-  const options = { ...v.options, agent: vallowAgent(bound.commands) }
+  const options = { ...v.options, agent: vallowAgent(bound.commands, () => typesText(modeOf(v.ctx.view))) }
   let handle = runApp(options)
   screen.redraw = () => handle.redraw()
   let detach = v.attach(handle, handOff)

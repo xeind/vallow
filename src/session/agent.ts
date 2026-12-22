@@ -13,14 +13,17 @@ import type { Command } from "../ui/commands.ts"
  * no other command does, in any mode:
  * `enter` keeps the filter but also opens the editor, so it is refused.
  * Steps other than a key press on the app itself, including `type`, are refused.
+ * So is every key while `typing()`: a safe key such as `j` would land in the
+ * user's text, and `escape` would close it.
  */
-export function agentPolicy(commands: readonly Command[]): (action: AgentAction) => boolean {
+export function agentPolicy(commands: readonly Command[], typing: () => boolean): (action: AgentAction) => boolean {
   const safe: string[] = []
   const unsafe: string[] = []
   for (const c of commands) {
     for (const k of c.keys) (c.agent === "safe" ? safe : unsafe).push(k)
   }
   return (action) =>
+    !typing() &&
     action.ref === "" &&
     action.action === "press" &&
     action.args.length > 0 &&
@@ -28,8 +31,8 @@ export function agentPolicy(commands: readonly Command[]): (action: AgentAction)
 }
 
 /** The `agent` option for runApp: agents in `vallow mcp` reach this app under the policy. */
-export function vallowAgent(commands: readonly Command[]): ReturnType<typeof agentServer> {
-  return agentServer({ name: "vallow", allow: agentPolicy(commands) })
+export function vallowAgent(commands: readonly Command[], typing: () => boolean): ReturnType<typeof agentServer> {
+  return agentServer({ name: "vallow", allow: agentPolicy(commands, typing) })
 }
 
 /** `vallow mcp`: serves the MCP server and returns true; false for every other command. */

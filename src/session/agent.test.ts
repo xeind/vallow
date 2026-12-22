@@ -8,7 +8,7 @@ import { createStore } from "../core/store.ts"
 import type { Engine, RunResult } from "../core/types.ts"
 import { parseReport } from "../engines/fallow.ts"
 import { vallowApp } from "../ui/app.ts"
-import { bindCommands, commands, type Command } from "../ui/commands.ts"
+import { bindCommands, commands, type Command, modeOf, typesText } from "../ui/commands.ts"
 import { agentPolicy } from "./agent.ts"
 import { temporaryFolder } from "../testing/temporary_folder.ts"
 
@@ -45,7 +45,7 @@ function setup(table: readonly Command[] = commands) {
     outside.push("editor")
   })
   app.settle()
-  const agent = createAgent(app, { allow: agentPolicy(table) })
+  const agent = createAgent(app, { allow: agentPolicy(table, () => typesText(modeOf(v.ctx.view))) })
   // Commands run in a microtask: let them finish, then draw.
   const act = async (action: string, args: string[], ref = "") => {
     const result = agent.act({ steps: [{ ref, action, args }] })
@@ -99,6 +99,26 @@ test("keys that write files, take the terminal, copy, re-run or quit are refused
   assert.deepEqual(app.screen(), before.screen)
 })
 
+test("audit 11: while the user types, an agent's keys neither reach the text nor close it", async () => {
+  const { app, act, view } = setup()
+  const press = async (key: string) => {
+    app.press(key)
+    await new Promise((r) => setImmediate(r))
+    app.settle()
+  }
+  for (const [open, text] of [["m", () => view().composer?.text], ["/", () => view().filter.text], [":", () => view().palette.query]] as const) {
+    await press(open)
+    await press("k")
+    assert.equal(text(), "k", `${open} takes the user's key`)
+    for (const key of ["j", "l", "escape", "down"]) assert.equal((await act("press", [key])).ok, false, `${key} after ${open}`)
+    assert.equal(text(), "k", `${open} keeps only the user's text`)
+    await press("escape")
+  }
+  // an agent cannot type, so opening a text field would only leave it stuck
+  for (const key of ["/", ":"]) assert.equal((await act("press", [key])).ok, false, key)
+  assert.equal((await act("press", ["j"])).ok, true, "back in the list its keys work")
+})
+
 test("typing, component steps and unbound keys are refused", async () => {
   const { act } = setup()
   assert.equal((await act("type", ["j"])).ok, false)
@@ -110,7 +130,7 @@ test("typing, component steps and unbound keys are refused", async () => {
 
 test("the policy follows user keybindings", () => {
   const press = (table: readonly Command[], k: string) =>
-    agentPolicy(table)({ ref: "", component: "", label: "", action: "press", args: [k] })
+    agentPolicy(table, () => false)({ ref: "", component: "", label: "", action: "press", args: [k] })
   assert.equal(press(commands, "c"), true, "c compares clones by default")
   // the user moves suppress onto c, which clone.compare held: c now writes files
   const { commands: bound } = bindCommands(commands, { "finding.suppress": ["c"], "cursor.down": ["z"] })
@@ -122,17 +142,19 @@ test("a command marked safe opens its keys to agents, and a refused one says why
   const base = commands.find((c) => c.id === "cursor.down")
   assert.ok(base)
   const one = (agent: Command["agent"]) =>
-    agentPolicy([{ ...base, keys: ["z"], agent }])({ ref: "", component: "", label: "", action: "press", args: ["z"] })
+    agentPolicy([{ ...base, keys: ["z"], agent }], () => false)({ ref: "", component: "", label: "", action: "press", args: ["z"] })
   assert.equal(one("safe"), true)
   assert.equal(one({ refused: "test" }), false)
   for (const c of commands) if (c.agent !== "safe") assert.ok(c.agent.refused.trim(), `${c.id} is refused without a reason`)
 })
 
 test("keys that start pi, open a diff or save a theme are refused", () => {
-  const allow = agentPolicy(commands)
+  const allow = agentPolicy(commands, () => false)
   const press = (k: string) => allow({ ref: "", component: "", label: "", action: "press", args: [k] })
   for (const k of ["p", "P", "d"]) assert.equal(press(k), false, k)
   // enter keeps a theme (writes config) and runs a palette entry
   assert.equal(press("enter"), false)
-  for (const k of ["c", "n", "i", "T", ":", "b"]) assert.equal(press(k), true, k)
+  // these open a text field, where an agent may neither type nor close it
+  for (const k of [":", "/"]) assert.equal(press(k), false, k)
+  for (const k of ["c", "n", "i", "T", "b"]) assert.equal(press(k), true, k)
 })

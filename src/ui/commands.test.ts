@@ -1223,6 +1223,17 @@ test("esc closes the composer and keeps the draft per finding; an empty save wri
   assert.equal(h.ctx.store.get().notes.length, 1)
 })
 
+test("audit 11: ctrl+c while writing keeps the draft for the next start", async () => {
+  const h = await harness()
+  const path = statePath({ VALLOW_STATE: temporaryFolder("vallow-state-") })
+  h.ctx.statePath = path
+  await h.press("m")
+  await h.type("half a thought")
+  await h.press("ctrl+c")
+  assert.equal(h.quits, 1)
+  assert.deepEqual(startView(h.root, path).drafts, { alpha: "half a thought" })
+})
+
 test("t walks a finding's threads: r replies to the note, R resolves the thread, x deletes your own note", async () => {
   const h = await harness()
   const at = (id: string, author: "user" | "agent", second: number) => ({
