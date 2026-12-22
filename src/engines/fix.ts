@@ -1,9 +1,10 @@
 // `fallow fix`: what it would change, shown without touching the project.
 // fallow's dry run lists the planned fixes but no text, so the edit is made
 // by running `fallow fix --yes` in a throwaway copy and reading the files back.
+import { rmSync } from "node:fs"
 import { cp, mkdtemp, readFile, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import type { Finding } from "../core/types.ts"
 import { arr, obj, parseEnvelope, str, strs } from "./json.ts"
 import { runFallow } from "./run.ts"
@@ -11,6 +12,15 @@ import type { FileEdit, FixPlan, FixPreview } from "./types.ts"
 
 /** Never copied: large, and fallow reads or rebuilds them. */
 const NOT_COPIED = new Set(["node_modules", ".git", ".fallow"])
+
+/** Secrets: .env, .env.local, .envrc. fallow does not need them. */
+const isEnvFile = (name: string): boolean => /^\.env(rc|\..+)?$/.test(name)
+
+/** The copies in use. run.ts registers its exit handler first, so fallow has stopped when they go. */
+const copies = new Set<string>()
+process.on("exit", () => {
+  for (const copy of copies) rmSync(copy, { recursive: true, force: true, maxRetries: 3 })
+})
 
 interface Parsed {
   plans: FixPlan[]
@@ -70,12 +80,13 @@ async function readOrEmpty(path: string): Promise<string> {
  */
 async function editsInCopy(command: string, root: string, touched: string[], signal: AbortSignal | undefined): Promise<FileEdit[]> {
   const copy = await mkdtemp(join(tmpdir(), "vallow-fix-"))
+  copies.add(copy)
   try {
     await cp(root, copy, {
       recursive: true,
       // Without it cp points every relative link back into the real project.
       verbatimSymlinks: true,
-      filter: (src) => !NOT_COPIED.has(src.slice(src.lastIndexOf("/") + 1)),
+      filter: (src) => src === root || !(NOT_COPIED.has(basename(src)) || isEnvFile(basename(src))),
     })
     await symlink(join(root, "node_modules"), join(copy, "node_modules")).catch(() => undefined)
     await runFallow(command, ["fix", "--yes"], { root: copy, ...(signal ? { signal } : {}) })
@@ -88,6 +99,7 @@ async function editsInCopy(command: string, root: string, touched: string[], sig
     return edits
   } finally {
     await rm(copy, { recursive: true, force: true })
+    copies.delete(copy)
   }
 }
 

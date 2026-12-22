@@ -2,14 +2,15 @@
 // runs on scratch copies of the vallow.nvim fixture projects. A live test
 // also proves the real tree is not written.
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { spawn, spawnSync } from "node:child_process"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { parseReport } from "./convert.ts"
 import { fallowEngine } from "./fallow.ts"
-import { parseFixPlans } from "./fix.ts"
+import { fixPreview, parseFixPlans } from "./fix.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const here = new URL(".", import.meta.url).pathname
 const fixtureText = (name: string): string => readFileSync(`${here}testdata/${name}`, "utf8")
@@ -157,4 +158,65 @@ test("fixPreview: a project with nothing to fix gives no plans and no files", li
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+/**
+ * Stands in for fallow's npm launcher, which starts the real binary as a
+ * child: `fix --yes` runs `body` in one, with $copy set to the copy.
+ */
+function fakeFallow(dir: string, body: string): string {
+  const path = join(dir, "fallow")
+  writeFileSync(
+    path,
+    `#!/bin/sh
+copy="$5"
+export copy
+case "$*" in
+  *--dry-run*) echo '{"fixes":[{"type":"remove_export","path":"a.ts","line":1,"name":"a"}]}' ;;
+  *) sh -c '${body}'; echo '{"fixes":[]}' ;;
+esac
+`,
+  )
+  chmodSync(path, 0o755)
+  return path
+}
+
+test("audit 8: the preview's copy holds no .env files", async () => {
+  const dir = temporaryFolder("vallow-fix-env-")
+  const root = join(dir, "project")
+  mkdirSync(join(root, "packages/api"), { recursive: true })
+  for (const name of ["a.ts", ".env", ".env.local", ".envrc", "packages/api/.env.production", "environment.ts", ".environment.ts"]) writeFileSync(join(root, name), "x\n")
+  const list = join(dir, "copied")
+  await fixPreview(fakeFallow(dir, `cd "$copy" && find . -type f | sort > ${list}`), root)
+  assert.deepEqual(readFileSync(list, "utf8").trim().split("\n"), ["./.environment.ts", "./a.ts", "./environment.ts"])
+})
+
+test("audit 8: quitting during a preview stops fallow and removes the copy", { timeout: 20_000 }, async () => {
+  const dir = temporaryFolder("vallow-fix-quit-")
+  const root = join(dir, "project")
+  const copies = join(dir, "tmp")
+  mkdirSync(root)
+  mkdirSync(copies)
+  writeFileSync(join(root, "a.ts"), "x\n")
+  const started = join(dir, "started")
+  const command = fakeFallow(dir, `echo $$ > ${started}; exec sleep 30`)
+  const script = `import { fixPreview } from ${JSON.stringify(`${here}fix.ts`)}
+process.stdin.once("data", () => process.exit(0))
+await fixPreview(${JSON.stringify(command)}, ${JSON.stringify(root)})`
+  const vallow = spawn(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, TMPDIR: copies }, stdio: ["pipe", "ignore", "inherit"] })
+  const ended = new Promise((resolve) => vallow.on("exit", resolve))
+  const pid = async (): Promise<number> => {
+    for (;;) {
+      const text = existsSync(started) ? readFileSync(started, "utf8").trim() : ""
+      if (text !== "") return Number(text)
+      await new Promise((r) => setTimeout(r, 20))
+    }
+  }
+  const fallow = await pid()
+  assert.equal(readdirSync(copies).filter((n) => n.startsWith("vallow-fix-")).length, 1)
+  vallow.stdin.write("q")
+  await ended
+  assert.deepEqual(readdirSync(copies).filter((n) => n.startsWith("vallow-fix-")), [])
+  await new Promise((r) => setTimeout(r, 100))
+  assert.throws(() => process.kill(fallow, 0), /ESRCH/, "fallow itself is gone, not only its launcher")
 })
