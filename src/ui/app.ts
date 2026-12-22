@@ -20,6 +20,7 @@ import {
   hintEntries,
   modeOf,
   paletteEntries,
+  runCommand,
   toast,
 } from "./commands.ts"
 import { planHelp } from "./draw/chrome.ts"
@@ -206,7 +207,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
 
   function run(id: string): void {
     const cmd = (ctx.commands ?? commands).find((c) => c.id === id)
-    if (cmd?.enabled(ctx)) void cmd.run(ctx)
+    if (cmd?.enabled(ctx)) runCommand(cmd, ctx)
   }
 
   /** Moves a panel's cursor to `index`, scrolling its list only as far as needed. */

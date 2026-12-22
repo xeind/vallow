@@ -338,6 +338,21 @@ test("mouse: a click selects a row, a second click opens it, the wheel moves the
   assert.equal(v.ctx.view.panels.health.cursor, 3, "the wheel moves Health by three rows, clamped")
 })
 
+test("audit 13: a click whose command fails says why, as a key does", async () => {
+  const audit = parseAudit(readFileSync(`${here}../../engines/testdata/audit-3.33.1.json`, "utf8"))
+  const { t, press, v } = setup(120, 40, audit, HEALTH)
+  v.ctx.launch = async () => {
+    throw new Error("no terminal")
+  }
+  const row = t.find("formatReportOne")
+  assert.ok(row)
+  t.click(row.x, row.y)
+  await press()
+  t.click(row.x, row.y)
+  await press()
+  assert.equal(v.ctx.view.toasts.at(-1)?.text, "finding.open: no terminal")
+})
+
 test("mouse: dragging the divider resizes the panels; in the stacked layout a tab focuses its panel", async () => {
   const { t, press } = setup(120, 40)
   // the divider is the panels' right border: column 59 at 120 columns

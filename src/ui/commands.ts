@@ -1157,7 +1157,8 @@ function sequenceStart(key: Key, ctx: Ctx): string | undefined {
 export const KEY_SEQUENCE_MS = 1000
 
 // Runs at once, so a mode the command opens takes the next key of the same burst.
-function runCommand(cmd: Command, ctx: Ctx): { handled: boolean; done: Promise<void> } {
+/** Runs a command for a key or a click; a failure becomes a toast. */
+export function runCommand(cmd: Command, ctx: Ctx): { handled: boolean; done: Promise<void> } {
   const fail = (e: unknown) => toast(ctx, `${cmd.id}: ${e instanceof Error ? e.message : String(e)}`, "error")
   try {
     return { handled: true, done: Promise.resolve(cmd.run(ctx)).catch(fail) }
