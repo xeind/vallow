@@ -2,13 +2,16 @@
 // fallow config. An existing config is edited as text, never parsed and
 // written back, so a .jsonc file keeps its comments and layout. Port of
 // vallow.nvim lua/vallow/ignore.lua. This module returns the edit; ux writes it.
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
+import { readFile, realpath } from "node:fs/promises"
+import { basename, dirname } from "node:path"
 import type { Finding } from "../core/types.ts"
+import { configPath } from "./run.ts"
 import type { IgnoreResult, IgnoreScope } from "./types.ts"
 
-const CONFIG_JSONC = ".fallowrc.jsonc"
 const CONFIG_JSON = ".fallowrc.json"
+
+/** The config an ignore edits, or why Vallow cannot edit the one fallow reads. */
+export type ConfigFile = { path: string; text: string } | { refused: string }
 
 /** Index of the bracket closing the one at `open`, skipping strings and comments. -1 when unbalanced. */
 export function matchBracket(text: string, open: number): number {
@@ -160,11 +163,12 @@ function targetOf(finding: Finding, scope: IgnoreScope): Target | { reason: stri
 }
 
 /**
- * The config edit that ignores `finding` in `scope`. `existing` is the
- * config file found in the project, or undefined when there is none, in
+ * The config edit that ignores `finding` in `scope`. `existing` is what
+ * readConfig found, or undefined when the project has no config, in
  * which case `.fallowrc.json` is created. Nothing is written.
  */
-export function ignoreEdit(finding: Finding, scope: IgnoreScope, existing?: { path: string; text: string }): IgnoreResult {
+export function ignoreEdit(finding: Finding, scope: IgnoreScope, existing?: ConfigFile): IgnoreResult {
+  if (existing && "refused" in existing) return { ok: false, reason: existing.refused }
   const target = targetOf(finding, scope)
   if ("reason" in target) return { ok: false, reason: target.reason }
   if (!existing) {
@@ -186,14 +190,20 @@ export function ignoreEdit(finding: Finding, scope: IgnoreScope, existing?: { pa
   return { ok: true, summary: target.summary, edit: { path, before, after } }
 }
 
-/** Reads the project's fallow config: `.fallowrc.jsonc` when present, else `.fallowrc.json`. */
-export async function readConfig(root: string): Promise<{ path: string; text: string } | undefined> {
-  for (const path of [CONFIG_JSONC, CONFIG_JSON]) {
-    try {
-      return { path, text: await readFile(join(root, path), "utf8") }
-    } catch {
-      // try the next name
-    }
+/**
+ * The config fallow reads for `root`, or undefined when it reads none.
+ * fallow is asked, because it also reads TOML and parent folders, and a new
+ * .fallowrc.json beside either would replace all their settings.
+ */
+export async function readConfig(root: string, command = "fallow"): Promise<ConfigFile | undefined> {
+  try {
+    const path = await configPath(command, root)
+    if (path === undefined) return undefined
+    const name = basename(path)
+    const here = dirname(path) === (await realpath(root))
+    if (!here || name.endsWith(".toml")) return { refused: `fallow reads ${here ? name : path} here; add the entry there by hand` }
+    return { path: name, text: await readFile(path, "utf8") }
+  } catch (e) {
+    return { refused: e instanceof Error ? e.message : String(e) }
   }
-  return undefined
 }

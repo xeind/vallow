@@ -119,7 +119,7 @@ export function fallowEngine(command = "fallow"): FallowEngine {
       return parsing(() => parseTrace(target.type, text))
     },
 
-    ignore: async (root, finding, scope) => ignoreEdit(finding, scope, await readConfig(root)),
+    ignore: async (root, finding, scope) => ignoreEdit(finding, scope, await readConfig(root, command)),
 
     fixPreview: (root, opts) => fixPreview(command, root, opts),
 

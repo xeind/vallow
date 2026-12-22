@@ -992,6 +992,17 @@ test("ignore keeps an existing config's text and refuses to write over a change 
   assert.equal(h.runs, 0)
 })
 
+test("ignore in a project configured by fallow.toml writes nothing and says where the entry goes", async () => {
+  const h = await harness()
+  const toml = join(h.root, "fallow.toml")
+  writeFileSync(toml, 'ignoreDependencies = ["a"]\n')
+  await h.press("a", "f")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "ignore: fallow reads fallow.toml here; add the entry there by hand")
+  assert.equal(readFileSync(toml, "utf8"), 'ignoreDependencies = ["a"]\n')
+  assert.ok(!existsSync(join(h.root, ".fallowrc.json")))
+})
+
 test("ignore is offered for dead code only, and says when the entry is already there", async () => {
   const h = await harness()
   await h.press("3", "a")

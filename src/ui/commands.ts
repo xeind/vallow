@@ -62,6 +62,8 @@ export interface Ctx {
   app: AppControl
   /** Engine arguments for re-runs, e.g. ["--production"]. */
   args?: string[]
+  /** The fallow command (--fallow), asked which config it reads; `fallow` when absent. */
+  fallow?: string
   /** The table in effect, after user keybindings; `commands` when absent. */
   commands?: readonly Command[]
   /**
@@ -667,7 +669,7 @@ async function openIgnore(ctx: Ctx): Promise<void> {
   const f = selectedRow(ctx.store.get(), ctx.view)?.finding
   if (!f) return
   update(ctx, (v) => ({ ...v, overlay: "ignore", ignorePicker: { findingId: f.id, options: [], index: 0, loading: true } }))
-  const existing = await readConfig(ctx.store.get().root)
+  const existing = await readConfig(ctx.store.get().root, ctx.fallow)
   if (ctx.view.overlay !== "ignore" || ctx.view.ignorePicker.findingId !== f.id) return
   const results = IGNORE_SCOPES.map((scope) => ({ scope, r: ignoreEdit(f, scope, existing) }))
   const options: IgnoreOption[] = results.flatMap(({ scope, r }) => (r.ok ? [{ scope, summary: r.summary, edit: r.edit }] : []))

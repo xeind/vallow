@@ -43,6 +43,8 @@ export interface AppDeps {
   engine: Engine
   /** Passed to every run, e.g. ["--production"]. */
   args: string[]
+  /** The fallow command (--fallow); `fallow` when absent. */
+  fallow?: Ctx["fallow"]
   /** The command table after user keybindings; `commands` when absent. */
   commands?: readonly Command[]
   /** Hands findings to a coding agent: the session server's delegate. p and P are off without it. */
@@ -115,6 +117,7 @@ export function vallowApp(deps: AppDeps): VallowApp {
     app,
     args: deps.args,
     commands: deps.commands ?? commands,
+    ...(deps.fallow ? { fallow: deps.fallow } : {}),
     ...(deps.delegate ? { delegate: deps.delegate } : {}),
     ...(deps.agents ? { agents: deps.agents } : {}),
     ...(deps.fixPreview ? { fixPreview: deps.fixPreview } : {}),
