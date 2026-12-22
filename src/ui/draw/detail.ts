@@ -4,6 +4,7 @@ import { basename } from "node:path"
 import { type Frame, type Rect, text, widthOf, wrap } from "tui"
 import { isDegraded, type Session } from "../../core/types.ts"
 import type { FirstScreen } from "../flows/first_minute.ts"
+import { lastSeen } from "./delegation.ts"
 import { comparedCopies, goneThreads, selectedRow, threadNotes, type ViewState } from "../state.ts"
 import { areaColor, identity, ink, markColor, mix, onColor, palette, type Role } from "../theme/roles.ts"
 import { ancestryOf } from "./ancestry.ts"
@@ -149,13 +150,15 @@ function drawGoneThread(frame: Frame, box: Rect, c: DetailContext, t: { findingI
 }
 
 export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
-  const row = selectedRow(c.session, c.view)
+  // thread mode on a finding that left the result: the box is about that finding, not the selected row (review-6 P25)
+  const gone = c.view.thread && goneThreads(c.session, c.view).includes(c.view.thread.findingId) ? c.view.thread : undefined
+  const row = gone ? undefined : selectedRow(c.session, c.view)
   const area = areaColor(c.view.panel) as `#${string}`
-  const at = row?.at
-  const where = at && at.path ? `${at.path}${at.line > 0 ? `:${at.line}` : ""}` : "Detail"
-  const title: Segment[] = [{ text: fit(where, Math.max(8, r.columns - 8)), style: ink(frame, { fg: row ? "accent" : "dim" }) }]
+  const at = gone ? lastSeen(gone.findingId)?.at : row?.at
+  const where = at && at.path ? `${at.path}${at.line > 0 ? `:${at.line}` : ""}` : gone ? "fixed finding" : "Detail"
+  const title: Segment[] = [{ text: fit(where, Math.max(8, r.columns - 8)), style: ink(frame, { fg: row || gone ? "accent" : "dim" }) }]
   const footer: Segment[] = []
-  if (at && at.path) {
+  if (at && at.path && !gone) {
     footer.push({ text: basename(at.path), style: ink(frame, { fg: "dim" }) })
     const off = c.view.previewScroll
     if (off !== 0) footer.push({ text: ` ${off > 0 ? "+" : ""}${off}`, style: ink(frame, { fg: "warn" }) })
@@ -165,8 +168,6 @@ export function drawDetail(frame: Frame, r: Rect, c: DetailContext): void {
   const box = { x: inner.x + 1, y: inner.y, columns: inner.columns - 2, rows: inner.rows }
   const end = box.y + box.rows
   const warnings = (c.session.result?.diagnostics ?? []).filter((d) => d.degradesAnalysis)
-  // thread mode on a finding that left the result: its comments, in place of the selected row
-  const gone = c.view.thread && goneThreads(c.session, c.view).includes(c.view.thread.findingId) ? c.view.thread : undefined
   if (gone) return drawGoneThread(frame, box, c, gone)
   if (!row || !at) {
     let y = box.y

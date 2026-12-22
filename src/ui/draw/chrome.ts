@@ -1,4 +1,5 @@
 // The header, the status line and the help overlay.
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { center, type Frame, type Rect, text, truncate, widthOf } from "tui"
 import { fixedIds } from "../../core/session.ts"
@@ -16,9 +17,31 @@ import type { Toast } from "../state.ts"
 
 const WAVE_CELLS = 6
 
-const tilde = (p: string): string => {
+const linked = new Map<string, boolean>()
+/** True when `/name` is a link to `/private/name`, as macOS has for tmp, var and etc. */
+function privateLink(name: string): boolean {
+  let hit = linked.get(name)
+  if (hit === undefined) {
+    try {
+      hit = realpathSync(`/${name}`) === `/private/${name}`
+    } catch {
+      hit = false
+    }
+    linked.set(name, hit)
+  }
+  return hit
+}
+
+/**
+ * The project path as the user knows it: `~` for home, and `/tmp/x` for
+ * macOS's `/private/tmp/x`, so `--root /tmp/x` and a start after `cd /tmp/x`
+ * read the same at every width (review-6 P28). Display only.
+ */
+export function shownPath(p: string): string {
   const home = homedir()
-  return home && p.startsWith(home) ? `~${p.slice(home.length)}` : p
+  if (home && p.startsWith(home)) return `~${p.slice(home.length)}`
+  const m = /^\/private\/([^/]+)(\/.*)?$/.exec(p)
+  return m?.[1] && privateLink(m[1]) ? `/${m[1]}${m[2] ?? ""}` : p
 }
 
 const seconds = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`)
@@ -95,7 +118,7 @@ export function drawHeader(frame: Frame, r: Rect, c: HeaderContext): void {
   }
   const w = width()
   const pathW = r.x + r.columns - 1 - w - 2 - (x + 2)
-  if (pathW > 0) text(frame, x + 2, r.y, fit(tilde(s.root), pathW), ink(frame, { fg: "dim" }), r)
+  if (pathW > 0) text(frame, x + 2, r.y, fit(shownPath(s.root), pathW), ink(frame, { fg: "dim" }), r)
   let rx = Math.max(x + 2, r.x + r.columns - 1 - w)
   for (const p of pieces) rx = text(frame, rx, r.y, p.text, p.style, r)
 }
