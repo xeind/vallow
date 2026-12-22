@@ -7,7 +7,7 @@ import { relative, resolve } from "node:path"
 import type { Key } from "tui"
 import { newNoteId } from "../core/id.ts"
 import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
-import { rerun } from "../core/store.ts"
+import { rerun, runIdle } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
 import { isDegraded, panelOf, type Engine, type Finding, type Location, type Note, type Panel, type Session } from "../core/types.ts"
 import { runCommand as runProcess, splitBlockId, type Launch, type Runner } from "../session/delegate.ts"
@@ -250,18 +250,25 @@ function scrollPreview(ctx: Ctx, delta: number): void {
   update(ctx, (v) => ({ ...v, previewScroll: next }))
 }
 
+const running = (ctx: Ctx) => ctx.store.get().run.state === "running"
+
 /**
  * Re-runs the engine and says how it went: the time and the change in
  * findings. `lead` replaces that change for a run after Vallow's own edit
  * (a suppression is not a fix), so the toast says what happened and how to undo it.
  * "Fixed" comes from core's fixedIds, which leaves out suppressions and degraded runs.
+ * A run already going may have read the project before the edit that asks for
+ * this one, so it is waited out first.
  */
 export async function runEngine(ctx: Ctx, lead?: string): Promise<void> {
+  if (running(ctx)) await runIdle(ctx.store)
   const prev = ctx.store.get()
   const fixedBefore = new Set(fixedIds(prev))
   const idsBefore = prev.result && !isDegraded(prev.result) ? new Set(prev.result.findings.map((f) => f.id)) : undefined
   const hadRows = rowsOf(ctx.store.get(), ctx.view).length > 0
-  await rerun(ctx.store, ctx.engine, ctx.args ?? [])
+  // Another caller that waited too may have started the next run: it covers both.
+  if (running(ctx)) await runIdle(ctx.store)
+  else await rerun(ctx.store, ctx.engine, ctx.args ?? [])
   const s = ctx.store.get()
   if (s.run.state === "failed") return toast(ctx, s.run.error, "error")
   if (s.run.state !== "done") return
@@ -714,17 +721,12 @@ function copySelected(ctx: Ctx): void {
 /** Starts watch mode; exported so a --watch flag can turn it on at start. */
 export function startWatch(ctx: Ctx): void {
   if (watchers.has(ctx.store)) return
-  // A change saved during a run would be dropped (rerun skips while one runs):
-  // remember it and run once more when the current run ends.
+  // Changes saved during a run share one more run when it ends.
   let queued = false
   const onChange = async () => {
     if (queued) return
     queued = true
-    while (ctx.store.get().run.state === "running") {
-      await new Promise<void>((done) => {
-        const off = ctx.store.subscribe(() => (off(), done()))
-      })
-    }
+    await runIdle(ctx.store)
     queued = false
     await runEngine(ctx)
   }

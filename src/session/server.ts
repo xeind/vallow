@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { cloneDiff, type DiffRow } from "../analysis/clone_diff.ts"
 import { newNoteId } from "../core/id.ts"
 import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
-import { rerun, type Store } from "../core/store.ts"
+import { rerun, runIdle, type Store } from "../core/store.ts"
 import { isDegraded, panelOf, type AuditSummary, type Delegation, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
 import { delegationPrompt, launchAgent, runCommand, vallowCommand, type Launch, type Runner } from "./delegate.ts"
 import { ensurePrivateDir, sessionDir } from "./dir.ts"
@@ -141,18 +141,6 @@ export async function startSessionServer(opts: ServerOptions): Promise<SessionSe
 interface Handler {
   handle(line: string): Promise<SessionReply>
   delegate(findingIds: string[]): Promise<Launch>
-}
-
-/** Resolves once no run is in progress. */
-function runIdle(store: Store): Promise<void> {
-  if (store.get().run.state !== "running") return Promise.resolve()
-  return new Promise((resolve) => {
-    const stop = store.subscribe((s) => {
-      if (s.run.state === "running") return
-      stop()
-      resolve()
-    })
-  })
 }
 
 function createHandler(id: string, opts: ServerOptions): Handler {

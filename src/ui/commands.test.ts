@@ -19,6 +19,7 @@ import {
   hintEntries,
   modeOf,
   paletteEntries,
+  runEngine,
   type Command,
   type Ctx,
 } from "./commands.ts"
@@ -825,6 +826,47 @@ test("review P1: a suppress says how to undo it and is not called fixed", async 
   findings = findings.slice(1)
   await h.press("s")
   assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^suppressed a\.ts:2 · u undo · checked in \d+ms$/)
+})
+
+/** An engine whose runs end only when told to, so a test can act while one is going. */
+function heldEngine(h: Harness, findings: () => Finding[] = fixture) {
+  const open: Array<() => void> = []
+  h.ctx.engine = {
+    name: "fake",
+    run: () => {
+      h.runs++
+      return new Promise((done) => open.push(() => done({ engineVersion: "1", elapsedMs: 1, findings: findings() })))
+    },
+  }
+  const tick = () => new Promise((r) => setImmediate(r))
+  return { finish: async () => (await tick(), open.shift()?.(), await tick()) }
+}
+
+test("an edit made during a run is checked by a run of its own, and still says how to undo it", async () => {
+  const h = await harness()
+  const engine = heldEngine(h)
+  const rerun = h.press("r")
+  const edit = h.press("a", "f", "enter")
+  // fallow is asked for the config before the entry can be written
+  while (h.ctx.view.ignorePicker.loading || h.ctx.view.overlay !== undefined) await new Promise((r) => setTimeout(r, 5))
+  assert.equal(h.runs, 1)
+  await engine.finish()
+  assert.equal(h.runs, 2, "the first run may have read the project before the edit")
+  await engine.finish()
+  await Promise.all([rerun, edit])
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^ignore export alpha .* · u undo · checked in \d+ms$/)
+})
+
+test("two edits waiting for one run share the run after it", async () => {
+  const h = await harness()
+  const engine = heldEngine(h)
+  const all = [h.press("r"), runEngine(h.ctx, "first edit"), runEngine(h.ctx, "second edit")]
+  await engine.finish()
+  assert.equal(h.runs, 2)
+  await engine.finish()
+  await Promise.all(all)
+  assert.equal(h.runs, 2)
+  assert.deepEqual(h.ctx.view.toasts.slice(-2).map((t) => t.text.split(" · ")[0]).sort(), ["first edit", "second edit"])
 })
 
 test("review-2 C2: a degraded run reports no fixes and says the analysis is incomplete", async () => {

@@ -27,6 +27,18 @@ export function createStore(root: string, engine: string): Store {
   }
 }
 
+/** Resolves once no run is in progress. */
+export function runIdle(store: Store): Promise<void> {
+  if (store.get().run.state !== "running") return Promise.resolve()
+  return new Promise((resolve) => {
+    const stop = store.subscribe((s) => {
+      if (s.run.state === "running") return
+      stop()
+      resolve()
+    })
+  })
+}
+
 /** Runs the engine once and records the outcome. A run already in progress is left alone. */
 export async function rerun(store: Store, engine: Engine, args: string[]): Promise<void> {
   if (store.get().run.state === "running") return
