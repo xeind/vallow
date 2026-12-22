@@ -318,7 +318,8 @@ function createHandler(id: string, opts: ServerOptions): Handler {
           if (!d) return { ok: false, error: `no delegation ${req.delegation}` }
           if (d.outcome) return { ok: false, error: `${d.id} is already settled` }
           // A run already going may predate the agent's edits: wait it out, then run.
-          await runIdle(store)
+          // Another caller may have waited too and started first, so look again.
+          while (store.get().run.state === "running") await runIdle(store)
           await rerun(store, engine, args)
           const run = store.get().run
           if (run.state !== "done") return { ok: false, error: `run ${run.state}${run.state === "failed" ? `: ${run.error}` : ""}; ${d.id} stays open` }

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { createStore, type Store } from "../core/store.ts"
+import { createStore, rerun, runIdle, type Store } from "../core/store.ts"
 import type { DeadCodeFinding, Delegation, Engine, RunResult } from "../core/types.ts"
 import { request } from "./client.ts"
 import { vallowCommand } from "./delegate.ts"
@@ -171,6 +171,20 @@ test("a plain rerun leaves a delegation open; unknown or settled ids are refused
   assert.equal(ok.ok, true)
   const again = await request(quiet.path, { op: "rerun", delegation: d.id })
   assert.deepEqual(again, { ok: false, error: `${d.id} is already settled` })
+})
+
+test("audit 14: an agent's re-run that another waiting run overtakes still settles", LIMIT, async (t) => {
+  const { store } = await rig(t)
+  const base = fixtureEngine(store.get().root)
+  const slow: Engine = { name: "fake", run: async (dir, o) => (await new Promise((r) => setTimeout(r, 60)), base.run(dir, o)) }
+  const server = await startSessionServer({ store, engine: slow, dir: temporaryFolder("vallow-dlg-"), env: {} })
+  t.after(() => server.close())
+  await server.delegate(["aaaa0001"])
+  void rerun(store, slow, [])
+  // the user's run waits too, and is first in line
+  void runIdle(store).then(() => rerun(store, slow, []))
+  const reply = await request(server.path, { op: "rerun", delegation: "d-1" }, 10_000)
+  assert.equal(reply.ok, true, reply.ok ? "" : reply.error)
 })
 
 test("a degraded rerun refuses to settle and says why", LIMIT, async (t) => {
