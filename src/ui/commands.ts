@@ -2,11 +2,12 @@
 // through it; help and the footer read it, so the three cannot drift.
 // User keybindings replace a command's keys by id (bindCommands).
 import { spawn, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { Key } from "tui"
+import { newNoteId } from "../core/id.ts"
 import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
-import { rerun } from "../core/store.ts"
+import { rerun, runIdle } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
 import { isDegraded, panelOf, type Engine, type Finding, type Location, type Note, type Panel, type Session } from "../core/types.ts"
 import { runCommand as runProcess, splitBlockId, type Launch, type Runner } from "../session/delegate.ts"
@@ -35,6 +36,7 @@ import {
   type AgentPane,
   type IgnoreOption,
   type Place,
+  type Row,
   type Toast,
   type ViewState,
 } from "./state.ts"
@@ -61,6 +63,8 @@ export interface Ctx {
   app: AppControl
   /** Engine arguments for re-runs, e.g. ["--production"]. */
   args?: string[]
+  /** The fallow command (--fallow), asked which config it reads; `fallow` when absent. */
+  fallow?: string
   /** The table in effect, after user keybindings; `commands` when absent. */
   commands?: readonly Command[]
   /**
@@ -247,18 +251,25 @@ function scrollPreview(ctx: Ctx, delta: number): void {
   update(ctx, (v) => ({ ...v, previewScroll: next }))
 }
 
+const running = (ctx: Ctx) => ctx.store.get().run.state === "running"
+
 /**
  * Re-runs the engine and says how it went: the time and the change in
  * findings. `lead` replaces that change for a run after Vallow's own edit
  * (a suppression is not a fix), so the toast says what happened and how to undo it.
  * "Fixed" comes from core's fixedIds, which leaves out suppressions and degraded runs.
+ * A run already going may have read the project before the edit that asks for
+ * this one, so it is waited out first.
  */
 export async function runEngine(ctx: Ctx, lead?: string): Promise<void> {
+  if (running(ctx)) await runIdle(ctx.store)
   const prev = ctx.store.get()
   const fixedBefore = new Set(fixedIds(prev))
   const idsBefore = prev.result && !isDegraded(prev.result) ? new Set(prev.result.findings.map((f) => f.id)) : undefined
   const hadRows = rowsOf(ctx.store.get(), ctx.view).length > 0
-  await rerun(ctx.store, ctx.engine, ctx.args ?? [])
+  // Another caller that waited too may have started the next run: it covers both.
+  if (running(ctx)) await runIdle(ctx.store)
+  else await rerun(ctx.store, ctx.engine, ctx.args ?? [])
   const s = ctx.store.get()
   if (s.run.state === "failed") return toast(ctx, s.run.error, "error")
   if (s.run.state !== "done") return
@@ -353,14 +364,8 @@ function saveComment(ctx: Ctx): void {
   const body = c.text.trim()
   update(ctx, (v) => ({ ...v, overlay: undefined, composer: undefined, drafts: withoutDraft(v, key) }))
   if (!body) return
-  const s = ctx.store.get()
-  let n = 0
-  for (const note of s.notes) {
-    const m = /^user-(\d+)$/.exec(note.id)
-    if (m) n = Math.max(n, Number(m[1]))
-  }
   const note = {
-    id: `user-${n + 1}`,
+    id: newNoteId("user"),
     author: "user" as const,
     findingId: c.findingId,
     body,
@@ -583,12 +588,28 @@ async function diffSelected(ctx: Ctx): Promise<void> {
 
 const diffPanes = new WeakMap<Store, string>()
 
+/** The row as the last run reports it: the same finding, and for a clone's location the same copy. */
+function currentRow(ctx: Ctx, row: Row): Row | undefined {
+  const finding = ctx.store.get().result?.findings.find((f) => f.id === row.finding.id)
+  if (!finding) return undefined
+  if (row.depth === 0 || row.finding.type !== "clone" || finding.type !== "clone") return { ...row, finding, at: finding.at }
+  const at = finding.instances[row.finding.instances.indexOf(row.at)]
+  return at?.path === row.at.path ? { ...row, finding, at } : undefined
+}
+
 async function suppressSelected(ctx: Ctx): Promise<void> {
-  const row = selectedRow(ctx.store.get(), ctx.view)
-  if (!row) return
+  const picked = selectedRow(ctx.store.get(), ctx.view)
+  if (!picked) return
+  // A run going on may follow an edit that moved this finding's line: use the line it reports.
+  if (running(ctx)) toast(ctx, "suppress: waiting for the run to finish")
+  while (running(ctx)) await runIdle(ctx.store)
+  const row = currentRow(ctx, picked)
+  if (!row) return toast(ctx, "suppress: the last run no longer reports this finding", "error")
   const path = absPath(ctx, row.at)
   let lead: string
   try {
+    if (Math.floor(statSync(path).mtimeMs) > (ctx.store.get().resultFrom ?? 0))
+      return toast(ctx, "suppress: the file changed since the report; run again first", "error")
     // A clone location row suppresses that copy, so the engine sees its own `at`.
     const r = suppressEdit({ ...row.finding, at: row.at }, path, readFileSync(path, "utf8"))
     if (!r.ok) return toast(ctx, `suppress: ${r.reason}`, "error")
@@ -672,7 +693,7 @@ async function openIgnore(ctx: Ctx): Promise<void> {
   const f = selectedRow(ctx.store.get(), ctx.view)?.finding
   if (!f) return
   update(ctx, (v) => ({ ...v, overlay: "ignore", ignorePicker: { findingId: f.id, options: [], index: 0, loading: true } }))
-  const existing = await readConfig(ctx.store.get().root)
+  const existing = await readConfig(ctx.store.get().root, ctx.fallow)
   if (ctx.view.overlay !== "ignore" || ctx.view.ignorePicker.findingId !== f.id) return
   const results = IGNORE_SCOPES.map((scope) => ({ scope, r: ignoreEdit(f, scope, existing) }))
   const options: IgnoreOption[] = results.flatMap(({ scope, r }) => (r.ok ? [{ scope, summary: r.summary, edit: r.edit }] : []))
@@ -717,17 +738,12 @@ function copySelected(ctx: Ctx): void {
 /** Starts watch mode; exported so a --watch flag can turn it on at start. */
 export function startWatch(ctx: Ctx): void {
   if (watchers.has(ctx.store)) return
-  // A change saved during a run would be dropped (rerun skips while one runs):
-  // remember it and run once more when the current run ends.
+  // Changes saved during a run share one more run when it ends.
   let queued = false
   const onChange = async () => {
     if (queued) return
     queued = true
-    while (ctx.store.get().run.state === "running") {
-      await new Promise<void>((done) => {
-        const off = ctx.store.subscribe(() => (off(), done()))
-      })
-    }
+    await runIdle(ctx.store)
     queued = false
     await runEngine(ctx)
   }

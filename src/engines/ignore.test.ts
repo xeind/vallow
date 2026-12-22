@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import type { DeadCodeFinding, Finding } from "../core/types.ts"
 import { fallowEngine } from "./fallow.ts"
-import { ignoreEdit, matchBracket } from "./ignore.ts"
+import { ignoreEdit, matchBracket, readConfig } from "./ignore.ts"
 
 const here = new URL(".", import.meta.url).pathname
 const text = (name: string): string => readFileSync(`${here}testdata/${name}`, "utf8")
@@ -75,6 +75,48 @@ test("ignore: wrong scope or finding type says why", () => {
   assert.match(String((ignoreEdit(depFinding, "export") as { reason: string }).reason), /not an export/)
   const clone = { id: "c", engine: "fallow", rule: "duplicate-code", type: "clone", at: { path: "a", line: 1 }, fingerprint: "f", instances: [], lines: 1, tokens: 1, actions: [] } as Finding
   assert.equal(ignoreEdit(clone, "file").ok, false)
+})
+
+// --- which config fallow reads, asked of fallow itself
+
+const asksFallow = { skip: !hasFallow && "fallow not on PATH" }
+
+/** A project holding `files`, with `root` inside it: what ignoring an export there gives. */
+async function ignoreIn(files: Record<string, string>, root = ".") {
+  const dir = mkdtempSync(join(tmpdir(), "vallow-ignore-config-"))
+  try {
+    mkdirSync(join(dir, root), { recursive: true })
+    writeFileSync(join(dir, root, "package.json"), '{"name":"x"}')
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body)
+    return ignoreEdit(exportFinding, "file", await readConfig(join(dir, root)))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test("ignore edits the JSON config fallow loads, .fallowrc.json before .fallowrc.jsonc", asksFallow, async () => {
+  const path = async (files: Record<string, string>) => {
+    const r = await ignoreIn(files)
+    return r.ok ? r.edit.path : r.reason
+  }
+  assert.equal(await path({}), ".fallowrc.json")
+  assert.equal(await path({ ".fallowrc.jsonc": "{}" }), ".fallowrc.jsonc")
+  assert.equal(await path({ ".fallowrc.json": "{}", ".fallowrc.jsonc": "{}" }), ".fallowrc.json")
+})
+
+test("ignore never creates a config over one it cannot edit", asksFallow, async () => {
+  const toml = 'ignoreDependencies = ["a"]\n'
+  for (const name of ["fallow.toml", ".fallow.toml"])
+    assert.deepEqual(await ignoreIn({ [name]: toml }), { ok: false, reason: `fallow reads ${name} here; add the entry there by hand` })
+  const parent = await ignoreIn({ ".fallowrc.json": "{}" }, "packages/app")
+  assert.match(parent.ok ? "" : parent.reason, /^fallow reads \/.*\/\.fallowrc\.json here; add the entry there by hand$/)
+  const broken = await ignoreIn({ ".fallowrc.json": "{ nope" })
+  assert.match(broken.ok ? "" : broken.reason, /Failed to parse config file/)
+})
+
+test("ignore asks the fallow command Vallow was started with", async () => {
+  const r = ignoreEdit(depFinding, "export", await readConfig(tmpdir(), "/nonexistent/fallow"))
+  assert.match(r.ok ? "" : r.reason, /nonexistent\/fallow/)
 })
 
 // --- live: apply the edit in a scratch copy and run fallow again

@@ -6,8 +6,9 @@ import { unlinkSync } from "node:fs"
 import { createServer, type Socket } from "node:net"
 import { join } from "node:path"
 import { cloneDiff, type DiffRow } from "../analysis/clone_diff.ts"
+import { newNoteId } from "../core/id.ts"
 import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
-import { rerun, type Store } from "../core/store.ts"
+import { rerun, runIdle, type Store } from "../core/store.ts"
 import { isDegraded, panelOf, type AuditSummary, type Delegation, type Engine, type Finding, type Mark, type Note, type RunState, type Session } from "../core/types.ts"
 import { delegationPrompt, launchAgent, runCommand, vallowCommand, type Launch, type Runner } from "./delegate.ts"
 import { ensurePrivateDir, sessionDir } from "./dir.ts"
@@ -142,18 +143,6 @@ interface Handler {
   delegate(findingIds: string[]): Promise<Launch>
 }
 
-/** Resolves once no run is in progress. */
-function runIdle(store: Store): Promise<void> {
-  if (store.get().run.state !== "running") return Promise.resolve()
-  return new Promise((resolve) => {
-    const stop = store.subscribe((s) => {
-      if (s.run.state === "running") return
-      stop()
-      resolve()
-    })
-  })
-}
-
 function createHandler(id: string, opts: ServerOptions): Handler {
   const { store, engine } = opts
   const args = opts.args ?? []
@@ -228,7 +217,7 @@ function createHandler(id: string, opts: ServerOptions): Handler {
         const f = findingById(s, req.findingId)
         if (!f) return { ok: false, error: `no finding ${req.findingId} in the last run` }
         const note: Note = {
-          id: nextId("agent", s.notes),
+          id: newNoteId("agent"),
           author: "agent",
           findingId: f.id,
           body: req.body,
@@ -251,7 +240,7 @@ function createHandler(id: string, opts: ServerOptions): Handler {
         if (!root) return { ok: false, error: `no note ${req.noteId}` }
         // Replies hang off the root, so a thread stays one level deep.
         const note: Note = {
-          id: nextId("agent", s.notes),
+          id: newNoteId("agent"),
           author: "agent",
           findingId: root.findingId,
           body: req.body,
@@ -356,7 +345,7 @@ function createHandler(id: string, opts: ServerOptions): Handler {
   return { handle, delegate }
 }
 
-/** agent-1, agent-2, … or mark-1, …: one more than the highest id with that prefix. */
+/** d-1, d-2, … or mark-1, …: one more than the highest id with that prefix. */
 function nextId(prefix: string, items: Array<{ id: string }>): string {
   let max = 0
   for (const item of items) {

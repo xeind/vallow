@@ -91,7 +91,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     // a saved report (--input) may not match a project on disk: no fix preview there
     const wired = wiredDeps({ server, root, ...(o.input ? {} : { fixPreview: (r, opts) => fallow.fixPreview(r, opts) }) })
-    code = await runVallow({ store, engine, args: o.args, ...wired })
+    code = await runVallow({ store, engine, args: o.args, fallow: o.fallow, ...wired })
   } finally {
     stopSaving()
     await server.close()

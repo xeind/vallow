@@ -90,7 +90,8 @@ vallow session rerun [<session-id> | --repo <path>] [--delegation <id>] [--json]
   branch added: start there when asked "what did my branch add?". Outside
   an audit run, \`audit\` is null.
 - \`navigate\` and \`note add\` accept only ids from the last run.
-- Agent notes get ids \`agent-1\`, \`agent-2\`, …; \`note rm\` takes that id.
+- Agent notes get ids such as \`agent-1f3a9c02\`, which \`note add\` and \`note
+  reply\` print; \`note rm\` takes that id.
 - A thread is a root note and its replies. A reply has \`replyTo\` (the
   root's id); a resolved root has \`resolvedAt\`. \`reply\`, \`resolve\` and
   \`reopen\` accept any note in the thread and act on its root.

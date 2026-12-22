@@ -36,3 +36,18 @@ export function runFallow(command: string, args: string[], opts: RunFallowOption
     )
   })
 }
+
+/** `fallow config --path` exits with this when the project has no config. */
+const NO_CONFIG = 3
+
+/** The absolute path of the config fallow reads for `root`, or undefined when it reads none. */
+export function configPath(command: string, root: string): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    execFile(command, ["config", "--path", "--root", root], (err, stdout, stderr) => {
+      const path = stdout.trim()
+      if (path !== "") resolve(path)
+      else if (err?.code === NO_CONFIG) resolve(undefined)
+      else reject(new Error(`fallow: ${stderr.trim().replace(/^Error: /, "") || err?.message || "no output"}`))
+    })
+  })
+}

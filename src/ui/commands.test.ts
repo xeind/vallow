@@ -19,6 +19,7 @@ import {
   hintEntries,
   modeOf,
   paletteEntries,
+  runEngine,
   type Command,
   type Ctx,
 } from "./commands.ts"
@@ -105,7 +106,7 @@ async function harness(
     },
   }
   const audit = options.audit ? { audit: options.audit } : {}
-  store.dispatch({ type: "run-finished", at: 0, result: { engineVersion: "1", elapsedMs: 1, findings, ...audit } })
+  store.dispatch({ type: "run-finished", at: Date.now(), result: { engineVersion: "1", elapsedMs: 1, findings, ...audit } })
   h.launches = []
   let view: ViewState = initialView()
   let pending: Promise<void>[] = []
@@ -827,6 +828,84 @@ test("review P1: a suppress says how to undo it and is not called fixed", async 
   assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^suppressed a\.ts:2 · u undo · checked in \d+ms$/)
 })
 
+/** An engine whose runs end only when told to, so a test can act while one is going. */
+function heldEngine(h: Harness, findings: () => Finding[] = fixture) {
+  const open: Array<() => void> = []
+  h.ctx.engine = {
+    name: "fake",
+    run: () => {
+      h.runs++
+      return new Promise((done) => open.push(() => done({ engineVersion: "1", elapsedMs: 1, findings: findings() })))
+    },
+  }
+  const tick = () => new Promise((r) => setImmediate(r))
+  return { finish: async () => (await tick(), open.shift()?.(), await tick()) }
+}
+
+test("an edit made during a run is checked by a run of its own, and still says how to undo it", async () => {
+  const h = await harness()
+  const engine = heldEngine(h)
+  const rerun = h.press("r")
+  const edit = h.press("a", "f", "enter")
+  // fallow is asked for the config before the entry can be written
+  while (h.ctx.view.ignorePicker.loading || h.ctx.view.overlay !== undefined) await new Promise((r) => setTimeout(r, 5))
+  assert.equal(h.runs, 1)
+  await engine.finish()
+  assert.equal(h.runs, 2, "the first run may have read the project before the edit")
+  await engine.finish()
+  await Promise.all([rerun, edit])
+  assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^ignore export alpha .* · u undo · checked in \d+ms$/)
+})
+
+test("a second s in one file waits for the run and lands above its own line", async () => {
+  const h = await harness()
+  // the first comment pushes beta from line 3 to 4
+  const engine = heldEngine(h, () => [dead("beta", "unused-export", "a.ts", 4)])
+  const keys = [h.press("s"), h.press("j"), h.press("s")]
+  await engine.finish()
+  await engine.finish()
+  await Promise.all(keys)
+  const lines = readFileSync(join(h.root, "a.ts"), "utf8").split("\n")
+  const comment = "  // fallow-ignore-next-line unused-export"
+  assert.deepEqual(lines.slice(0, 5), ["  line 1", comment, "  line 2", comment, "  line 3"])
+})
+
+test("s twice on one finding writes one comment and says the finding is gone", async () => {
+  const h = await harness()
+  const engine = heldEngine(h, () => [dead("beta", "unused-export", "a.ts", 4)])
+  const keys = [h.press("s"), h.press("s")]
+  await engine.finish()
+  await Promise.all(keys)
+  assert.equal(readFileSync(join(h.root, "a.ts"), "utf8").split("fallow-ignore").length - 1, 1)
+  assert.ok(h.ctx.view.toasts.some((t) => t.text === "suppress: the last run no longer reports this finding"))
+})
+
+test("s refuses a file saved after the report, until r reads it again", async () => {
+  const h = await harness()
+  const path = join(h.root, "a.ts")
+  await new Promise((r) => setTimeout(r, 5))
+  const edited = `// a new first line\n${readFileSync(path, "utf8")}`
+  writeFileSync(path, edited)
+  await h.press("s")
+  assert.equal(readFileSync(path, "utf8"), edited)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "suppress: the file changed since the report; run again first")
+  await new Promise((r) => setTimeout(r, 5))
+  await h.press("r", "s")
+  assert.match(readFileSync(path, "utf8"), /fallow-ignore-next-line/)
+})
+
+test("two edits waiting for one run share the run after it", async () => {
+  const h = await harness()
+  const engine = heldEngine(h)
+  const all = [h.press("r"), runEngine(h.ctx, "first edit"), runEngine(h.ctx, "second edit")]
+  await engine.finish()
+  assert.equal(h.runs, 2)
+  await engine.finish()
+  await Promise.all(all)
+  assert.equal(h.runs, 2)
+  assert.deepEqual(h.ctx.view.toasts.slice(-2).map((t) => t.text.split(" · ")[0]).sort(), ["first edit", "second edit"])
+})
+
 test("review-2 C2: a degraded run reports no fixes and says the analysis is incomplete", async () => {
   const h = await harness()
   const findings = fixture().slice(4)
@@ -992,6 +1071,17 @@ test("ignore keeps an existing config's text and refuses to write over a change 
   assert.equal(h.runs, 0)
 })
 
+test("ignore in a project configured by fallow.toml writes nothing and says where the entry goes", async () => {
+  const h = await harness()
+  const toml = join(h.root, "fallow.toml")
+  writeFileSync(toml, 'ignoreDependencies = ["a"]\n')
+  await h.press("a", "f")
+  assert.equal(h.ctx.view.overlay, undefined)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "ignore: fallow reads fallow.toml here; add the entry there by hand")
+  assert.equal(readFileSync(toml, "utf8"), 'ignoreDependencies = ["a"]\n')
+  assert.ok(!existsSync(join(h.root, ".fallowrc.json")))
+})
+
 test("ignore is offered for dead code only, and says when the entry is already there", async () => {
   const h = await harness()
   await h.press("3", "a")
@@ -1092,7 +1182,8 @@ test("m writes a multi-line comment; ctrl+s saves it as a user note on the findi
   assert.equal(h.ctx.view.overlay, undefined)
   assert.equal(h.quits, 0)
   const [n] = h.ctx.store.get().notes
-  assert.deepEqual([n?.id, n?.author, n?.findingId, n?.body], ["user-1", "user", "alpha", "drop it\nq and j are text here"])
+  assert.match(n?.id ?? "", /^user-[0-9a-f]{8}$/)
+  assert.deepEqual([n?.author, n?.findingId, n?.body], ["user", "alpha", "drop it\nq and j are text here"])
   assert.equal(cursor(h), 0, "j typed, it did not move the list")
 })
 
@@ -1229,6 +1320,22 @@ test("review-4 E3: x on a comment with replies asks first; esc keeps it, y delet
   await h.press("u")
   assert.deepEqual(ids(), ["user-1", "agent-2", "user-3"], "u restores the comment and its replies")
   assert.equal(h.ctx.store.get().notes.find((n) => n.id === "user-3")?.replyTo, "agent-2")
+})
+
+test("a comment written after a delete keeps its own id when u restores the deleted one", async () => {
+  const h = await harness()
+  const write = async (body: string) => {
+    await h.press("m")
+    await h.type(body)
+    await h.press("ctrl+s")
+  }
+  await write("first")
+  await h.press("t", "x", "escape")
+  await write("second")
+  await h.press("u")
+  const notes = h.ctx.store.get().notes
+  assert.deepEqual(notes.map((n) => n.body).sort(), ["first", "second"])
+  assert.equal(new Set(notes.map((n) => n.id)).size, 2, "each comment has its own id")
 })
 
 test("review-4 E3: x on a note without replies deletes at once, and u in the thread restores it", async () => {
