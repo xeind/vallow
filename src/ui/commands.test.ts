@@ -1461,6 +1461,27 @@ test("review-3 D2, review-4 E2: this project's panes first, working only from th
   assert.equal(p.entries[p.index]?.kind, "new-pi")
 })
 
+test("audit 10: a comment on a finding that is gone does not block a new pi; the toast counts it", async () => {
+  const h = await harness()
+  const calls: string[][] = []
+  h.ctx.delegate = async (ids) => (calls.push(ids), { pane: "block:new" })
+  h.ctx.agents = fakeAgents([]).agents
+  h.ctx.store.dispatch(note("user-1", "gone", "user"))
+  await h.press("A")
+  const pick = async (kind: string) => {
+    while (h.ctx.view.agentPicker.entries[h.ctx.view.agentPicker.index]?.kind !== kind) await h.press("j")
+    await h.press("enter")
+  }
+  await pick("new-pi")
+  assert.deepEqual(calls, [])
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "every open comment is on a finding that is gone")
+  h.ctx.store.dispatch(note("user-2", "alpha", "user"))
+  await h.press("A")
+  await pick("new-pi")
+  assert.deepEqual(calls, [["alpha"]])
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "pi is working on 1 finding · left out 1 gone")
+})
+
 test("review-3 D5: a pane with an unsent draft is marked, never sent to, and never the start", async () => {
   // agent-api's panes must fit ux's: a renamed field there fails tsc here.
   const real: RealAgentPane[] = [{ block: "b", agent: "agy", label: "agy", cwd: "/", input: "draft" }]

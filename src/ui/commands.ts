@@ -348,15 +348,16 @@ async function delegateConfirmed(ctx: Ctx): Promise<void> {
   await delegateFindings(ctx, c.findingIds)
 }
 
-async function delegateFindings(ctx: Ctx, wanted: readonly string[]): Promise<void> {
+/** `more` ends the toast that says what went out. */
+async function delegateFindings(ctx: Ctx, wanted: readonly string[], more = ""): Promise<void> {
   if (!ctx.delegate) return
   const ids = freeFindings(ctx, wanted)
   if (ids.length === 0) return
   const what = ids.length === 1 ? "1 finding" : `${ids.length} findings`
   const r = await ctx.delegate(ids)
-  if (r.pane !== null) return toast(ctx, `pi is working on ${what}`)
+  if (r.pane !== null) return toast(ctx, `pi is working on ${what}${more}`)
   ctx.app.copy(r.prompt)
-  toast(ctx, `not in Rex: copied the prompt for ${what}`)
+  toast(ctx, `not in Rex: copied the prompt for ${what}${more}`)
 }
 
 // The comment loop (wave3-comments.md): m writes, t enters a thread, A sends.
@@ -560,7 +561,13 @@ async function sendComments(ctx: Ctx): Promise<void> {
     ctx.app.copy(agents.prompt(s))
     return toast(ctx, `copied the prompt for ${what}`)
   }
-  if (entry.kind === "new-pi") return delegateFindings(ctx, [...new Set(open.map((n) => n.findingId))])
+  if (entry.kind === "new-pi") {
+    const live = new Set(s.result?.findings.map((f) => f.id))
+    const ids = [...new Set(open.map((n) => n.findingId))]
+    const here = ids.filter((id) => live.has(id))
+    if (here.length === 0) return toast(ctx, "every open comment is on a finding that is gone", "error")
+    return delegateFindings(ctx, here, here.length < ids.length ? ` · left out ${ids.length - here.length} gone` : "")
+  }
   // Sent text joins whatever the agent's input holds; the user's draft is theirs (review-3 D5).
   if (entry.input === "draft") return toast(ctx, `${entry.label} has an unsent draft: send or clear it there, then A`, "error")
   try {
