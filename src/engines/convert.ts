@@ -3,7 +3,7 @@
 // would not.
 import { findingId, uniqueIds } from "../core/id.ts"
 import type { Action, Diagnostic, Finding, Location, RunResult } from "../core/types.ts"
-import { arr, num, obj, parseEnvelope, str, strs } from "./json.ts"
+import { arr, num, obj, parseEnvelope, requireSection, str, strs } from "./json.ts"
 import type { Obj } from "./json.ts"
 
 export function actions(v: unknown): Action[] {
@@ -171,6 +171,7 @@ function target(v: unknown): Finding {
 /** Parses fallow's combined JSON report (schema v3). Throws on text that is not JSON. */
 export function parseReport(text: string): RunResult {
   const root = parseEnvelope(text)
+  requireSection(root, "check", "dupes", "health")
   const health = obj(root["health"])
   const findings: Finding[] = deadCodeSections(obj(root["check"])).map((d) => d.finding)
   for (const g of arr(obj(root["dupes"])["clone_groups"])) findings.push(clone(g))

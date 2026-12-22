@@ -45,9 +45,9 @@ test("ids are unique and identical across two parses", () => {
   assert.equal(new Set(a).size, a.length)
 })
 
-test("text that is not JSON throws; JSON of another shape gives no findings", () => {
+test("text that is not JSON and JSON of another shape both throw", () => {
   assert.throws(() => parseReport("fallow: crashed"))
-  assert.deepEqual(parseReport(`{"check": 3, "dupes": []}`).findings, [])
+  assert.throws(() => parseReport(`{"check": 3, "dupes": []}`), /no check, dupes or health section/)
 })
 
 const hasFallow = spawnSync("fallow", ["--version"]).status === 0

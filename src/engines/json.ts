@@ -28,3 +28,10 @@ export function parseEnvelope(text: string): Obj {
   if (root["error"] === true) throw new Error(`fallow: ${str(root["message"]) || "unknown error"}`)
   return root
 }
+
+/** Throws when a report has none of `sections`: another report format must not read as "no findings". */
+export function requireSection(root: Obj, ...sections: [string, string, string]): void {
+  if (sections.some((s) => Object.keys(obj(root[s])).length > 0)) return
+  const [a, b, c] = sections
+  throw new Error(`fallow: the report has no ${a}, ${b} or ${c} section; this fallow may be one Vallow cannot read`)
+}

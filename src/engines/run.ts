@@ -9,6 +9,9 @@ interface Output {
   code: number | null
 }
 
+/** Long enough for a large project; without a limit a hung fallow leaves the app "running" for good. */
+const TIME_LIMIT_MS = 5 * 60_000
+
 /** Stops each fallow still going, so quitting Vallow leaves none behind. */
 const running = new Set<() => void>()
 process.on("exit", () => {
@@ -20,7 +23,7 @@ process.on("exit", () => {
  * a child and does not pass signals on, so fallow gets its own process group
  * and stopping it kills the group.
  */
-function execute(command: string, args: string[], signal?: AbortSignal): Promise<Output> {
+function execute(command: string, args: string[], signal?: AbortSignal, timeoutMs = TIME_LIMIT_MS): Promise<Output> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted()
     const child = spawn(command, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] })
@@ -36,7 +39,9 @@ function execute(command: string, args: string[], signal?: AbortSignal): Promise
     }
     const quit = () => stop(new Error("fallow: Vallow quit"))
     const abort = () => stop(new Error("fallow: cancelled"))
+    const timer = setTimeout(() => stop(new Error(`fallow: no answer after ${timeoutMs / 1000} s, so Vallow stopped it`)), timeoutMs)
     const settle = () => {
+      clearTimeout(timer)
       running.delete(quit)
       signal?.removeEventListener("abort", abort)
     }
@@ -64,6 +69,7 @@ export interface RunFallowOptions {
   /** Print JSON. Off for `--version`. */
   json?: boolean
   signal?: AbortSignal
+  timeoutMs?: number
 }
 
 /**
@@ -77,7 +83,7 @@ export async function runFallow(command: string, args: string[], opts: RunFallow
     ...(opts.root !== undefined ? ["--root", opts.root] : []),
     ...args,
   ]
-  const { stdout, stderr, code } = await execute(command, full, opts.signal)
+  const { stdout, stderr, code } = await execute(command, full, opts.signal, opts.timeoutMs)
   if (stdout.trim() === "") throw new Error(`fallow: ${stderr || `no output (exit ${code})`}`)
   return stdout
 }

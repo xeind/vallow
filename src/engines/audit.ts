@@ -4,10 +4,12 @@
 import { uniqueIds } from "../core/id.ts"
 import type { Finding, RunResult } from "../core/types.ts"
 import { clone, complexity, deadCodeSections, diagnostics } from "./convert.ts"
-import { arr, num, obj, parseEnvelope, str } from "./json.ts"
+import { arr, num, obj, parseEnvelope, requireSection, str } from "./json.ts"
 
 export function parseAudit(text: string): RunResult {
   const root = parseEnvelope(text)
+  // fallow leaves the sections out when the branch changed no file.
+  if (root["changed_files_count"] !== 0) requireSection(root, "dead_code", "duplication", "complexity")
   const pairs: Array<{ finding: Finding; introduced: boolean }> = []
   for (const d of deadCodeSections(obj(root["dead_code"]))) {
     pairs.push({ finding: d.finding, introduced: d.raw["introduced"] === true })

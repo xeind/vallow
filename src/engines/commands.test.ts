@@ -18,6 +18,7 @@ import { issueType, parseExplanation } from "./explain.ts"
 import { fallowEngine } from "./fallow.ts"
 import { parseFlags } from "./flags.ts"
 import { parseInspection } from "./inspect.ts"
+import { runFallow } from "./run.ts"
 import { applyInsert, suppressEdit } from "./suppress.ts"
 import { parseTrace } from "./trace.ts"
 import { checkVersion, compareVersions, MIN_VERSION, parseVersion, supports } from "./version.ts"
@@ -375,4 +376,33 @@ test("class members and unlisted dependencies: name and first location from fall
   assert.ok(unlisted)
   assert.equal(unlisted.symbol, "@e2e-dev/core")
   assert.deepEqual(unlisted.at, { path: "gui/e2e/support/gui.ts", line: 5 })
+})
+
+// --- audit 9: a fallow that hangs, and a report without its sections
+
+test("audit 9: a fallow that never answers is stopped, its child too, and says so", async () => {
+  const dir = temporaryFolder("vallow-hang-")
+  const script = join(dir, "fallow")
+  writeFileSync(script, `#!/bin/sh\nprintf '{"kind":'\nsh -c 'echo $$ > ${dir}/pid; exec sleep 30'\n`)
+  chmodSync(script, 0o755)
+  await assert.rejects(runFallow(script, [], { timeoutMs: 400 }), { message: "fallow: no answer after 0.4 s, so Vallow stopped it" })
+  const pid = Number(readFileSync(join(dir, "pid"), "utf8"))
+  assert.throws(() => process.kill(pid, 0), /ESRCH/)
+})
+
+test("audit 9: a report with none of its sections is an error, not zero findings", () => {
+  const raw = JSON.parse(fixtureText("health-3.33.1.json"))
+  const { check, dupes, health, ...rest } = raw
+  assert.throws(() => parseReport(JSON.stringify(rest)), /^Error: fallow: the report has no check, dupes or health section/)
+  assert.throws(() => parseReport("[]"), /no check, dupes or health/)
+  // `vallow -- --only dead-code` gives one section
+  assert.ok(parseReport(JSON.stringify({ ...rest, check })).findings.length > 0)
+  assert.deepEqual(parseReport(JSON.stringify({ ...rest, dupes: { clone_groups: [] } })).findings, [])
+})
+
+test("audit 9: a branch review without sections is clean only when no file changed", () => {
+  const { dead_code, duplication, complexity, ...rest } = JSON.parse(fixtureText("audit-3.33.1.json"))
+  assert.deepEqual(parseAudit(JSON.stringify({ ...rest, verdict: "pass", changed_files_count: 0 })).findings, [])
+  assert.throws(() => parseAudit(JSON.stringify(rest)), /^Error: fallow: the report has no dead_code, duplication or complexity section/)
+  assert.throws(() => parseAudit("{}"), /no dead_code, duplication or complexity/)
 })
