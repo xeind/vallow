@@ -1,5 +1,5 @@
  ◆ vallow  src/ui/draw/testdata/project                              ✓ 7 findings · 100 ms    ▲ 1 fixed    fallow 3.3.0
-╭─ 1 Dead Code  0 ─────────────────────────────────────────╮╭─ Detail ─────────────────────────────────────────────────╮
+╭─ 1 Dead Code  0 ─────────────────────────────────────────╮╭─ package.json:58 ────────────────────────────────────────╮
 │                                                          ││  ✓ fixed  @astrojs/mdx                                   │
 │ ✓ no findings                                            ││ fallow no longer reports this finding; its comments      │
 │                                                          ││ stay.                                                    │

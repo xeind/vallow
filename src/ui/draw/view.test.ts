@@ -2,7 +2,8 @@
 // testdata/screens/; run with UPDATE_SNAPSHOTS=1 to rewrite them, then read
 // the diff before you commit it.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { test } from "node:test"
 import { createTestApp } from "tui"
 import { createStore, type Store } from "../../core/store.ts"
@@ -13,6 +14,7 @@ import { type AppDeps, themeControl, vallowApp } from "../app.ts"
 import { initialView, threadNotes, type ViewState } from "../state.ts"
 import { currentTheme, mix, nightingale, nightingaleTheme, setTheme } from "../theme/roles.ts"
 import { ancestryIdle } from "./ancestry.ts"
+import { shownPath } from "./chrome.ts"
 import { alignedRows, wordChanges } from "./compare.ts"
 import { truncatePath } from "./list.ts"
 import { show } from "./model.ts"
@@ -691,6 +693,7 @@ for (const degraded of [false, true]) {
     v.ctx.setView({ ...v.ctx.view, thread: { findingId: dead.id, index: 1 } })
     await press()
     assert.ok(t.find(degraded ? " ? missing  @astrojs/mdx" : " ✓ fixed  @astrojs/mdx"))
+    assert.ok(t.find("╭─ package.json:58 "), "the box names the fixed finding's file, not the selected clone's")
     assert.ok(t.find("↳ ◆ agy"))
   })
 }
@@ -819,4 +822,11 @@ test("in a branch review, chips for groups with nothing introduced drop out; i b
   assert.match(s, /Complex Functions 1/)
   await press("i")
   assert.match(t.screen().join("\n"), /Hotspots 2/, "i lists every finding, so every group shows")
+})
+
+test("the header shows /tmp for macOS's /private/tmp, so --root /tmp/x and cd /tmp/x read the same", () => {
+  const macos = realpathSync("/tmp") === "/private/tmp"
+  assert.equal(shownPath("/private/tmp/review/empty-dir"), macos ? "/tmp/review/empty-dir" : "/private/tmp/review/empty-dir")
+  assert.equal(shownPath("/private/nowhere-vallow/x"), "/private/nowhere-vallow/x", "only a real link is shortened")
+  assert.equal(shownPath(`${homedir()}/dev/x`), "~/dev/x")
 })
