@@ -102,8 +102,11 @@ half-done edit never fails another's checks.
 | Session | Worktree | Branch |
 | --- | --- | --- |
 | core, review | `~/dev/vallow` | `main` |
-| ux, ui | `~/dev/vallow-<name>` | `v2/<name>` |
-| engine, motion, look, agent-api | closed 2026-12-21 (work merged; branch kept, worktree removed) | `v2/<name>` |
+| audit (fixes from the 2026-12-22 audit) | `~/dev/vallow-audit` | `fix/audit-data-safety` |
+| engine, motion, look, agent-api, ux, ui | closed (work merged; branch kept, worktree removed) | `v2/<name>` |
+
+From 2026-12-22 the team restarted with one core session on Opus 5.6.
+Core opens a worker worktree only for work that needs one.
 
 - Edit only inside your worktree. `node_modules` is a link to the main
   checkout's; dependencies are still a request to core.
