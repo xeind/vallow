@@ -3,7 +3,7 @@
 // also proves the real tree is not written.
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -100,6 +100,23 @@ test("fixPreview: export removal shows the edit and leaves the real tree alone",
     assert.ok(edit.before.includes("export function useA(): string {"))
     assert.ok(edit.after.includes("\nfunction useA(): string {"))
     assert.equal(edit.after, edit.before.replace("export function useA", "function useA"))
+    assert.deepEqual(listing(dir), before)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("fixPreview: a fix in a linked file shows its edit and leaves the link's target alone", liveProject, async () => {
+  const dir = scratch()
+  try {
+    const target = join(dir, "linked.txt")
+    writeFileSync(target, "export const linkUsed = 1\nexport const linkDead = 2\n")
+    symlinkSync("../linked.txt", join(dir, "src/linked.ts"))
+    writeFileSync(join(dir, "src/index.ts"), `import { linkUsed } from "./linked"\nconsole.log(linkUsed)\n${readFileSync(join(dir, "src/index.ts"), "utf8")}`)
+    const before = listing(dir)
+    const preview = await fallowEngine().fixPreview(dir)
+    assert.ok(preview.plans.some((p) => p.name === "linkDead" && p.status === "planned"))
+    assert.match(preview.files.find((f) => f.path === "src/linked.ts")?.after ?? "", /^const linkDead = 2$/m)
     assert.deepEqual(listing(dir), before)
   } finally {
     rmSync(dir, { recursive: true, force: true })

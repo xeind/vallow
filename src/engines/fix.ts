@@ -73,6 +73,8 @@ async function editsInCopy(command: string, root: string, touched: string[], sig
   try {
     await cp(root, copy, {
       recursive: true,
+      // Without it cp points every relative link back into the real project.
+      verbatimSymlinks: true,
       filter: (src) => !NOT_COPIED.has(src.slice(src.lastIndexOf("/") + 1)),
     })
     await symlink(join(root, "node_modules"), join(copy, "node_modules")).catch(() => undefined)
