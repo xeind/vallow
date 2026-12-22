@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import type { FSWatcher } from "node:fs"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -27,7 +26,11 @@ test("audit 5: fallow's own cache does not count as a change; a source file does
 
 test("audit 5: a watcher that fails says so once and stops", async () => {
   let closed = 0
-  const watcher = Object.assign(new EventEmitter(), { close: () => closed++ }) as unknown as FSWatcher
+  const watcher = Object.assign(new EventEmitter(), {
+    close: () => {
+      closed++
+    },
+  })
   const errors: string[] = []
   watchTree("/p", assert.fail, (e) => errors.push(e.message), 1, () => watcher)
   watcher.emit("change", "change", "a.ts")
