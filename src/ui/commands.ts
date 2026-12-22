@@ -121,7 +121,7 @@ export interface Command {
 }
 
 export function modeOf(v: ViewState): Mode {
-  if (v.confirmDelete !== undefined) return "confirm"
+  if (v.confirm) return "confirm"
   if (v.filter.editing) return "filter"
   if (v.overlay === "help") return "help"
   if (v.overlay === "menu") return "menu"
@@ -323,13 +323,35 @@ async function openSelected(ctx: Ctx): Promise<void> {
   if (l.takesTerminal) await runEngine(ctx)
 }
 
-async function delegateFindings(ctx: Ctx, ids: string[]): Promise<void> {
-  if (!ctx.delegate || ids.length === 0) return
+/** Those of `ids` no agent holds; says so when that leaves none. */
+function freeFindings(ctx: Ctx, ids: readonly string[]): string[] {
   // A second pi on a finding the first is still fixing would fight over the same lines.
   const working = new Set(ctx.store.get().delegations.filter((d) => !d.outcome).flatMap((d) => d.findingIds))
-  const fresh = ids.filter((id) => !working.has(id))
-  if (fresh.length === 0) return toast(ctx, ids.length === 1 ? "pi is already on it" : "pi is already on all of them")
-  ids = fresh
+  const free = ids.filter((id) => !working.has(id))
+  if (free.length === 0 && ids.length > 0) toast(ctx, ids.length === 1 ? "pi is already on it" : "pi is already on all of them")
+  return free
+}
+
+/** P: a long list to a paid agent is one slip away, so it asks first. */
+function askDelegate(ctx: Ctx): void {
+  const findingIds = freeFindings(ctx, listedIds(ctx))
+  if (findingIds.length === 0) return
+  update(ctx, (v) => ({ ...v, confirm: { kind: "delegate", findingIds } }))
+  toast(ctx, `send ${findingIds.length === 1 ? "1 finding" : `${findingIds.length} findings`} to a paid agent?`)
+}
+
+async function delegateConfirmed(ctx: Ctx): Promise<void> {
+  const c = ctx.view.confirm
+  update(ctx, (v) => ({ ...v, confirm: undefined }))
+  if (c?.kind !== "delegate") return
+  toast(ctx, "opening pi")
+  await delegateFindings(ctx, c.findingIds)
+}
+
+async function delegateFindings(ctx: Ctx, wanted: readonly string[]): Promise<void> {
+  if (!ctx.delegate) return
+  const ids = freeFindings(ctx, wanted)
+  if (ids.length === 0) return
   const what = ids.length === 1 ? "1 finding" : `${ids.length} findings`
   const r = await ctx.delegate(ids)
   if (r.pane !== null) return toast(ctx, `pi is working on ${what}`)
@@ -439,13 +461,13 @@ function askDelete(ctx: Ctx): void {
   if (!note || note.author !== "user") return
   const replies = subtree(ctx.store.get().notes, note.id).length - 1
   if (replies === 0) return deleteNote(ctx, note.id)
-  update(ctx, (v) => ({ ...v, confirmDelete: note.id }))
+  update(ctx, (v) => ({ ...v, confirm: { kind: "delete", noteId: note.id } }))
   toast(ctx, `delete this comment and its ${replies === 1 ? "reply" : `${replies} replies`}? y delete · esc keep`)
 }
 
 function deleteNote(ctx: Ctx, noteId: string): void {
   const notes = subtree(ctx.store.get().notes, noteId)
-  update(ctx, (v) => ({ ...v, confirmDelete: undefined }))
+  update(ctx, (v) => ({ ...v, confirm: undefined }))
   if (notes.length === 0) return
   ctx.store.dispatch({ type: "note-removed", noteId })
   update(ctx, (v) => ({ ...v, undo: [...v.undo, { kind: "notes", notes }] }))
@@ -991,7 +1013,7 @@ export const commands: readonly Command[] = [
     group: "Finding",
     modes: N,
     enabled: (c) => c.delegate !== undefined && hasSelection(c),
-    run: (c) => delegateFindings(c, listedIds(c)),
+    run: askDelegate,
   },
   { id: "finding.diff", agent: { refused: "opens a pane or hands the terminal to $PAGER" }, keys: ["d"], label: "branch diff of this file", group: "Finding", modes: N, enabled: (c) => inAudit(c) && hasSelection(c), run: diffSelected },
   {
@@ -1024,8 +1046,9 @@ export const commands: readonly Command[] = [
   { id: "thread.reply", agent: { refused: "writes as the user" }, keys: ["r"], label: "reply", group: "Finding", modes: ["thread"], footer: 1, enabled: (c) => selectedNote(c.store.get(), c.view) !== undefined, run: (c) => { const n = selectedNote(c.store.get(), c.view); if (n) openComposer(c, n.findingId, n.id) } },
   { id: "thread.resolve", agent: { refused: "changes the user's thread" }, keys: ["R"], label: (c) => (threadOf(c)?.resolvedAt ? "reopen" : "resolve"), group: "Finding", modes: ["thread"], footer: 2, enabled: (c) => threadOf(c) !== undefined, run: toggleResolved },
   { id: "thread.delete", agent: { refused: "deletes the user's note" }, keys: ["x"], label: "delete", group: "Finding", modes: ["thread"], footer: 4, enabled: (c) => selectedNote(c.store.get(), c.view)?.author === "user", run: askDelete },
-  { id: "confirm.delete", agent: { refused: "deletes the user's note" }, keys: ["y"], label: "delete", group: "Finding", modes: ["confirm"], footer: 1, enabled: always, run: (c) => deleteNote(c, c.view.confirmDelete ?? "") },
-  { id: "confirm.cancel", agent: "safe", keys: ["escape", "n"], label: "keep", group: "Finding", modes: ["confirm"], footer: 2, enabled: always, run: (c) => (update(c, (v) => ({ ...v, confirmDelete: undefined })), toast(c, "kept")) },
+  { id: "confirm.delete", agent: { refused: "deletes the user's note" }, keys: ["y"], label: "delete", group: "Finding", modes: ["confirm"], footer: 1, enabled: (c) => c.view.confirm?.kind === "delete", run: (c) => { if (c.view.confirm?.kind === "delete") deleteNote(c, c.view.confirm.noteId) } },
+  { id: "confirm.delegate", agent: { refused: "starts pi, which spends money; use vallow session delegate" }, keys: ["y"], label: (c) => `send ${c.view.confirm?.kind === "delegate" ? c.view.confirm.findingIds.length : 0} to pi`, group: "Finding", modes: ["confirm"], footer: 1, enabled: (c) => c.view.confirm?.kind === "delegate", run: delegateConfirmed },
+  { id: "confirm.cancel", agent: "safe", keys: ["escape", "n"], label: (c) => (c.view.confirm?.kind === "delegate" ? "cancel" : "keep"), group: "Finding", modes: ["confirm"], footer: 2, enabled: always, run: (c) => { const sending = c.view.confirm?.kind === "delegate"; update(c, (v) => ({ ...v, confirm: undefined })); toast(c, sending ? "nothing sent" : "kept") } },
   { id: "thread.close", agent: "safe", keys: ["escape"], label: "back to the list", group: "Finding", modes: ["thread"], footer: 6, enabled: always, run: (c) => update(c, (v) => ({ ...v, thread: undefined })) },
   { id: "composer.save", agent: { refused: "writes as the user" }, keys: ["ctrl+s"], label: "save", group: "Finding", modes: ["composer"], footer: 1, enabled: always, run: saveComment },
   { id: "composer.newline", agent: "safe", keys: ["enter"], label: "new line", group: "Finding", modes: ["composer"], footer: 2, enabled: always, run: (c) => typeComment(c, `${c.view.composer?.text ?? ""}\n`) },

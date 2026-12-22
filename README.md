@@ -66,7 +66,7 @@ Press `?` for every key, or `:` to search the commands by name.
 | `c`, then `.` `,` | compare two copies of a clone side by side |
 | `s`, `u` | suppress with fallow's comment; undo the last suppress |
 | `a` | actions for the finding |
-| `p`, `P` | hand this finding, or every listed one, to pi |
+| `p`, `P` | hand this finding to pi; `P` hands over every listed one, after asking |
 | `d` | branch diff of the file in Hunk (with `--base`) |
 | `i` | introduced only, or inherited too (with `--base`) |
 | `n`, `]n` `[n` | show agent notes; jump between findings with notes |

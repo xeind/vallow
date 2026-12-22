@@ -120,8 +120,8 @@ export interface ViewState {
   toasts: readonly Toast[]
   /** What u can take back, newest last. */
   undo: readonly Undoable[]
-  /** x on a thread with replies waits here for y. */
-  confirmDelete?: string
+  /** A question waiting for y: x on a comment with replies, or P before it pays an agent. */
+  confirm?: { kind: "delete"; noteId: string } | { kind: "delegate"; findingIds: readonly string[] }
   /** Re-run when a file under the root changes. */
   watching: boolean
   /** Draw notes an agent wrote; the user's own notes always show. */
