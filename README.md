@@ -23,7 +23,13 @@ The Go version is at tag `go-v1`.
 
 ## Install
 
-From a clone:
+```sh
+npm install -g vallow
+```
+
+Check it with `vallow --help`.
+
+From a clone, to work on vallow itself:
 
 ```sh
 git clone https://github.com/xeind/vallow && cd vallow
@@ -32,8 +38,7 @@ npm run build
 npm link            # puts `vallow` on your PATH
 ```
 
-Check it with `vallow --help`. After a `git pull`, run `npm run build`
-again. If an older Go `vallow` sits earlier on your PATH (for example in
+After a `git pull`, run `npm run build` again. If an older Go `vallow` sits earlier on your PATH (for example in
 `~/go/bin`), remove it or put npm's global bin first.
 
 ## Usage

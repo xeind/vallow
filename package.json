@@ -1,17 +1,22 @@
 {
   "name": "vallow",
-  "version": "2.0.0-dev",
+  "version": "2.0.0",
   "description": "Interactive TUI for fallow findings: dead code, duplicates and health, with a session API for agents.",
   "license": "MIT",
   "type": "module",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xeind/vallow.git"
+  },
+  "keywords": ["fallow", "dead-code", "duplicates", "tui", "agents", "typescript"],
   "bin": {
     "vallow": "dist/js/main.js"
   },
   "files": [
     "dist/js",
     "skills",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=24"
