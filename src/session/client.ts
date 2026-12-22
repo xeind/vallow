@@ -3,6 +3,7 @@
 import { readdirSync, unlinkSync } from "node:fs"
 import { createConnection } from "node:net"
 import { join } from "node:path"
+import { checkOwner } from "./dir.ts"
 import { parseReply, type SessionReply, type SessionRequest } from "./protocol.ts"
 
 export function request(path: string, req: SessionRequest, timeoutMs = 5000): Promise<SessionReply> {
@@ -41,14 +42,16 @@ export interface LiveSession {
 /**
  * Asks every socket in the directory for its info. A socket nobody listens
  * on (ECONNREFUSED) belongs to a Vallow that exited without cleanup: remove it.
+ * Throws when another user owns the directory: their text would reach an agent.
  */
-export async function listSessions(dir: string): Promise<LiveSession[]> {
+export async function listSessions(dir: string, uid?: number): Promise<LiveSession[]> {
   let names: string[]
   try {
     names = readdirSync(dir).filter((n) => n.endsWith(".sock"))
   } catch {
     return []
   }
+  checkOwner(dir, uid)
   const found = await Promise.all(
     names.sort().map(async (name): Promise<LiveSession | undefined> => {
       const path = join(dir, name)

@@ -104,8 +104,18 @@ function canonical(path: string): string {
   }
 }
 
+/** The live sessions, or why the session folder is not read. */
+async function liveSessions(io: CliIo): Promise<LiveSession[] | string> {
+  try {
+    return await listSessions(io.dir)
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}
+
 async function selectSession(io: CliIo, sessionId: string | undefined, repo: string | undefined): Promise<LiveSession | string> {
-  const live = await listSessions(io.dir)
+  const live = await liveSessions(io)
+  if (typeof live === "string") return live
   if (sessionId !== undefined) return live.find((s) => s.id === sessionId) ?? `no live session ${sessionId}`
   if (repo !== undefined) {
     const want = canonical(resolve(io.cwd, repo))
@@ -244,7 +254,11 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
   }
 
   if (sub[0] === "list") {
-    const live = await listSessions(io.dir)
+    const live = await liveSessions(io)
+    if (typeof live === "string") {
+      io.err(`vallow: ${live}`)
+      return 1
+    }
     if (args.json) io.out(JSON.stringify(live.map((s) => s.data), null, 2))
     else io.out(live.length === 0 ? "no live sessions" : live.map((s) => s.text).join("\n\n"))
     return 0

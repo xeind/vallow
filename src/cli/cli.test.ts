@@ -384,3 +384,13 @@ test("--help prints the usage of the command it follows, exit 0", async () => {
   assert.equal((await cli("skill", "--help")).out, all.out)
   assert.equal(all.err, "")
 })
+
+test("audit 18: a session folder another user owns is an error, not an empty list", async () => {
+  // root owns /
+  for (const argv of [["session", "list"], ["session", "get"]]) {
+    let err = ""
+    const code = await runCli(argv, { out: () => {}, err: (t) => (err += t), dir: "/", cwd: root })
+    assert.equal(code, 1)
+    assert.match(err, /^vallow: \/ belongs to another user/)
+  }
+})

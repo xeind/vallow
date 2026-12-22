@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { existsSync, statSync } from "node:fs"
+import { existsSync, statSync, symlinkSync } from "node:fs"
 import { createConnection } from "node:net"
+import { userInfo } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { createStore } from "../core/store.ts"
@@ -97,4 +98,17 @@ test("parseRequest rejects missing fields and unknown ops", () => {
   assert.equal(parseRequest('{"op":"drop-tables"}'), "unknown op: drop-tables")
   assert.equal(parseRequest("[]"), "request is not an object")
   assert.deepEqual(parseRequest('{"op":"note-rm","noteId":"agent-1"}'), { op: "note-rm", noteId: "agent-1" })
+})
+
+test("audit 18: a session folder another user owns is refused, not read", async () => {
+  const dir = temporaryFolder("vallow-srv-")
+  const mine = userInfo().uid
+  assert.deepEqual(await listSessions(dir), [])
+  assert.deepEqual(await listSessions(join(dir, "missing")), [])
+  await assert.rejects(listSessions(dir, mine + 1), /belongs to another user/)
+  // a link this user owns is fine; one to a folder root owns is not
+  symlinkSync(dir, join(dir, "own"))
+  symlinkSync("/", join(dir, "root"))
+  assert.deepEqual(await listSessions(join(dir, "own")), [])
+  await assert.rejects(listSessions(join(dir, "root")), /belongs to another user/)
 })
