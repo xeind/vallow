@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { realpathSync, writeFileSync } from "node:fs"
+import { readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { createStore, type Store } from "../core/store.ts"
@@ -393,4 +393,11 @@ test("audit 18: a session folder another user owns is an error, not an empty lis
     assert.equal(code, 1)
     assert.match(err, /^vallow: \/ belongs to another user/)
   }
+})
+
+test("audit 16: the installed skill file describes itself as `vallow skill show` does", () => {
+  const description = (text: string) => /^description: (.+)$/m.exec(text)?.[1]
+  const installed = readFileSync(new URL("../../skills/vallow-review/SKILL.md", import.meta.url), "utf8")
+  assert.ok(description(SKILL_TEXT))
+  assert.equal(description(installed), description(SKILL_TEXT))
 })

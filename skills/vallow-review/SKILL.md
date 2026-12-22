@@ -1,6 +1,6 @@
 ---
 name: vallow-review
-description: Works with a running Vallow (dead code, duplicates and health findings from fallow) through the vallow session CLI. Lists live sessions, reads findings, moves the user's focus to a finding, leaves notes the user sees in the TUI, and re-runs the analysis. Use when the user has Vallow open or asks you to walk them through its findings.
+description: Works with a running Vallow (dead code, duplicates and health findings from fallow) through the vallow session CLI. Lists live sessions, reads findings, moves the user's focus to a finding, leaves notes the user sees in the TUI, answers the user's comments in their threads, and re-runs the analysis. Use when the user has Vallow open or asks you to walk them through its findings.
 ---
 
 # vallow-review
