@@ -769,7 +769,12 @@ export function startWatch(ctx: Ctx): void {
     queued = false
     await runEngine(ctx)
   }
-  watchers.set(ctx.store, watchTree(ctx.store.get().root, () => void onChange()))
+  const failed = (e: Error) => {
+    watchers.delete(ctx.store)
+    update(ctx, (v) => ({ ...v, watching: false }))
+    toast(ctx, `watch stopped: ${e.message}`, "error")
+  }
+  watchers.set(ctx.store, watchTree(ctx.store.get().root, () => void onChange(), failed))
   update(ctx, (v) => ({ ...v, watching: true }))
 }
 
