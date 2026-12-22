@@ -193,6 +193,8 @@ export interface Session {
   engine: string
   run: RunState
   result?: RunResult
+  /** When the run behind `result` started: a file saved later may have moved its lines. */
+  resultFrom?: number
   /** Finding ids of the first successful run: what "fixed" is measured against. */
   baseline?: string[]
   notes: Note[]

@@ -41,6 +41,7 @@ export function reduce(s: Session, a: SessionAction): Session {
         marks: isDegraded(a.result) ? s.marks : s.marks.filter((m) => live.has(m.findingId)),
         run: { state: "done", finishedAt: a.at, durationMs: a.at - startedAt },
         result: a.result,
+        resultFrom: startedAt,
         baseline: s.baseline ?? (isDegraded(a.result) ? undefined : ids),
         focus,
       }

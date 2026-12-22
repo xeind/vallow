@@ -106,7 +106,7 @@ async function harness(
     },
   }
   const audit = options.audit ? { audit: options.audit } : {}
-  store.dispatch({ type: "run-finished", at: 0, result: { engineVersion: "1", elapsedMs: 1, findings, ...audit } })
+  store.dispatch({ type: "run-finished", at: Date.now(), result: { engineVersion: "1", elapsedMs: 1, findings, ...audit } })
   h.launches = []
   let view: ViewState = initialView()
   let pending: Promise<void>[] = []
@@ -855,6 +855,43 @@ test("an edit made during a run is checked by a run of its own, and still says h
   await engine.finish()
   await Promise.all([rerun, edit])
   assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /^ignore export alpha .* · u undo · checked in \d+ms$/)
+})
+
+test("a second s in one file waits for the run and lands above its own line", async () => {
+  const h = await harness()
+  // the first comment pushes beta from line 3 to 4
+  const engine = heldEngine(h, () => [dead("beta", "unused-export", "a.ts", 4)])
+  const keys = [h.press("s"), h.press("j"), h.press("s")]
+  await engine.finish()
+  await engine.finish()
+  await Promise.all(keys)
+  const lines = readFileSync(join(h.root, "a.ts"), "utf8").split("\n")
+  const comment = "  // fallow-ignore-next-line unused-export"
+  assert.deepEqual(lines.slice(0, 5), ["  line 1", comment, "  line 2", comment, "  line 3"])
+})
+
+test("s twice on one finding writes one comment and says the finding is gone", async () => {
+  const h = await harness()
+  const engine = heldEngine(h, () => [dead("beta", "unused-export", "a.ts", 4)])
+  const keys = [h.press("s"), h.press("s")]
+  await engine.finish()
+  await Promise.all(keys)
+  assert.equal(readFileSync(join(h.root, "a.ts"), "utf8").split("fallow-ignore").length - 1, 1)
+  assert.ok(h.ctx.view.toasts.some((t) => t.text === "suppress: the last run no longer reports this finding"))
+})
+
+test("s refuses a file saved after the report, until r reads it again", async () => {
+  const h = await harness()
+  const path = join(h.root, "a.ts")
+  await new Promise((r) => setTimeout(r, 5))
+  const edited = `// a new first line\n${readFileSync(path, "utf8")}`
+  writeFileSync(path, edited)
+  await h.press("s")
+  assert.equal(readFileSync(path, "utf8"), edited)
+  assert.equal(h.ctx.view.toasts.at(-1)?.text, "suppress: the file changed since the report; run again first")
+  await new Promise((r) => setTimeout(r, 5))
+  await h.press("r", "s")
+  assert.match(readFileSync(path, "utf8"), /fallow-ignore-next-line/)
 })
 
 test("two edits waiting for one run share the run after it", async () => {

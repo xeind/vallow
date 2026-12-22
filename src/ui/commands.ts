@@ -2,7 +2,7 @@
 // through it; help and the footer read it, so the three cannot drift.
 // User keybindings replace a command's keys by id (bindCommands).
 import { spawn, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { Key } from "tui"
 import { newNoteId } from "../core/id.ts"
@@ -36,6 +36,7 @@ import {
   type AgentPane,
   type IgnoreOption,
   type Place,
+  type Row,
   type Toast,
   type ViewState,
 } from "./state.ts"
@@ -587,12 +588,28 @@ async function diffSelected(ctx: Ctx): Promise<void> {
 
 const diffPanes = new WeakMap<Store, string>()
 
+/** The row as the last run reports it: the same finding, and for a clone's location the same copy. */
+function currentRow(ctx: Ctx, row: Row): Row | undefined {
+  const finding = ctx.store.get().result?.findings.find((f) => f.id === row.finding.id)
+  if (!finding) return undefined
+  if (row.depth === 0 || row.finding.type !== "clone" || finding.type !== "clone") return { ...row, finding, at: finding.at }
+  const at = finding.instances[row.finding.instances.indexOf(row.at)]
+  return at?.path === row.at.path ? { ...row, finding, at } : undefined
+}
+
 async function suppressSelected(ctx: Ctx): Promise<void> {
-  const row = selectedRow(ctx.store.get(), ctx.view)
-  if (!row) return
+  const picked = selectedRow(ctx.store.get(), ctx.view)
+  if (!picked) return
+  // A run going on may follow an edit that moved this finding's line: use the line it reports.
+  if (running(ctx)) toast(ctx, "suppress: waiting for the run to finish")
+  while (running(ctx)) await runIdle(ctx.store)
+  const row = currentRow(ctx, picked)
+  if (!row) return toast(ctx, "suppress: the last run no longer reports this finding", "error")
   const path = absPath(ctx, row.at)
   let lead: string
   try {
+    if (Math.floor(statSync(path).mtimeMs) > (ctx.store.get().resultFrom ?? 0))
+      return toast(ctx, "suppress: the file changed since the report; run again first", "error")
     // A clone location row suppresses that copy, so the engine sees its own `at`.
     const r = suppressEdit({ ...row.finding, at: row.at }, path, readFileSync(path, "utf8"))
     if (!r.ok) return toast(ctx, `suppress: ${r.reason}`, "error")
