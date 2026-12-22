@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { createStore, type Store } from "../core/store.ts"
@@ -9,6 +8,7 @@ import type { DeadCodeFinding, Delegation, Engine, RunResult } from "../core/typ
 import { request } from "./client.ts"
 import { vallowCommand } from "./delegate.ts"
 import { startSessionServer, type SessionServer } from "./server.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const LIMIT = { timeout: 30_000 }
 const main = new URL("../main.ts", import.meta.url).pathname
@@ -63,8 +63,8 @@ interface Rig {
 }
 
 async function rig(t: TestContext): Promise<Rig> {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-dlg-"))
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "vallow-dlg-repo-")))
+  const dir = temporaryFolder("vallow-dlg-")
+  const root = realpathSync(temporaryFolder("vallow-dlg-repo-"))
   writeFileSync(join(root, "package.json"), "{}\n")
   mkdirSync(join(root, "src"))
   writeFileSync(join(root, "src/a.ts"), "export function unusedA() {}\nexport function unusedB() {}\n")
@@ -154,7 +154,7 @@ test("a finding the agent did not fix settles as remaining", LIMIT, async (t) =>
 test("a plain rerun leaves a delegation open; unknown or settled ids are refused", LIMIT, async (t) => {
   const { store } = await rig(t)
   // Outside Rex nothing starts: the delegation is recorded with no pane.
-  const quiet = await startSessionServer({ store, engine: fixtureEngine(store.get().root), dir: mkdtempSync(join(tmpdir(), "vallow-dlg-")), env: {} })
+  const quiet = await startSessionServer({ store, engine: fixtureEngine(store.get().root), dir: temporaryFolder("vallow-dlg-"), env: {} })
   t.after(() => quiet.close())
   const launch = await quiet.delegate(["bbbb0002"])
   assert.equal(launch.pane, null)
@@ -186,7 +186,7 @@ test("a degraded rerun refuses to settle and says why", LIMIT, async (t) => {
       diagnostics: [{ code: "source-parse-degraded", message: "src/a.ts did not parse", degradesAnalysis: true }],
     }),
   }
-  const server = await startSessionServer({ store, engine: degraded, dir: mkdtempSync(join(tmpdir(), "vallow-dlg-")), env: {} })
+  const server = await startSessionServer({ store, engine: degraded, dir: temporaryFolder("vallow-dlg-"), env: {} })
   t.after(() => server.close())
   await server.delegate(["aaaa0001"])
   const reply = await request(server.path, { op: "rerun", delegation: "d-1" }, 10_000)
@@ -206,7 +206,7 @@ async function heldLaunch(t: TestContext) {
       waiting.push({ open: () => resolve(JSON.stringify({ block_ids: [block] })), fail: () => reject(new Error("rex: no server")) })
     })
   const server = await startSessionServer({
-    store, engine: fixtureEngine(store.get().root), dir: mkdtempSync(join(tmpdir(), "vallow-dlg-")), env: { REX_BLOCK: "block:vallow" }, runner,
+    store, engine: fixtureEngine(store.get().root), dir: temporaryFolder("vallow-dlg-"), env: { REX_BLOCK: "block:vallow" }, runner,
   })
   t.after(() => server.close())
   return { store, server, prompts, waiting }

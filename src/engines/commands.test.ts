@@ -6,9 +6,8 @@
 //   fixture-health/ fallow --score (health-*.json), audit --base b9ebb20~1 (audit-*.json)
 //   flags-*.json    a two-file scratch project with two env-var flags, flags --retirement
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { Finding } from "../core/types.ts"
@@ -22,6 +21,7 @@ import { parseInspection } from "./inspect.ts"
 import { applyInsert, suppressEdit } from "./suppress.ts"
 import { parseTrace } from "./trace.ts"
 import { checkVersion, compareVersions, MIN_VERSION, parseVersion, supports } from "./version.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const here = new URL(".", import.meta.url).pathname
 const fixtureText = (name: string): string => readFileSync(`${here}testdata/${name}`, "utf8")
@@ -155,7 +155,7 @@ test("suppress: clones use their own comment; complexity uses the fallback", () 
 })
 
 test("suppress: the engine reads the file and returns the edit without writing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-suppress-"))
+  const dir = temporaryFolder("vallow-suppress-")
   const file = join(dir, "a.ts")
   const source = "x\n".repeat(10)
   writeFileSync(file, source)
@@ -189,7 +189,7 @@ test("explain: Vallow rule names map to fallow issue types", () => {
 })
 
 test("explain: the engine asks fallow once per rule and never for hotspots", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-fake-"))
+  const dir = temporaryFolder("vallow-fake-")
   const log = join(dir, "calls")
   const script = join(dir, "fallow")
   writeFileSync(script, `#!/bin/sh\necho "$@" >> '${log}'\ncat '${here}testdata/explain-3.33.1.json'\n`)

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { createStore, type Store } from "../core/store.ts"
@@ -9,6 +8,7 @@ import type { CloneFinding, DeadCodeFinding, Engine, Finding, RunResult } from "
 import { startSessionServer, type SessionServer } from "../session/server.ts"
 import { runCli, type CliIo } from "./index.ts"
 import { SKILL_TEXT } from "./skill.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 function deadCode(id: string, path: string, symbol: string): DeadCodeFinding {
   return { id, engine: "fake", rule: "unused-export", at: { path, line: 3 }, type: "dead-code", symbol, actions: [] }
@@ -24,8 +24,8 @@ let nextFindings: Finding[]
 let runs: number
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "vallow-cli-"))
-  root = realpathSync(mkdtempSync(join(tmpdir(), "vallow-repo-")))
+  dir = temporaryFolder("vallow-cli-")
+  root = realpathSync(temporaryFolder("vallow-repo-"))
   store = createStore(root, "fake")
   runs = 0
   nextFindings = first

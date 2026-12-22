@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { configPath, loadConfig, parseConfig } from "./config.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 test("keybindings take a key or a list; bad entries are issues, not errors", () => {
   const { config, issues } = parseConfig(
@@ -39,7 +39,7 @@ test("theme is checked against the known names; motion takes on or off", () => {
 })
 
 test("loadConfig reads the file and names it in issues", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "vallow-config-")), "config.json")
+  const path = join(temporaryFolder("vallow-config-"), "config.json")
   writeFileSync(path, JSON.stringify({ keybindings: { "app.quit": ["x"], bad: {} } }))
   const { config, issues } = loadConfig(path)
   assert.deepEqual(config.keybindings, { "app.quit": ["x"] })

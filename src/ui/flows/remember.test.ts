@@ -1,12 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { readFileSync, writeFileSync } from "node:fs"
 import { test } from "node:test"
 import { loadState, statePath } from "../../config/state.ts"
 import { rememberView, startView } from "./remember.ts"
+import { temporaryFolder } from "../../testing/temporary_folder.ts"
 
-const fresh = () => statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+const fresh = () => statePath({ VALLOW_STATE: temporaryFolder("vallow-state-") })
 
 test("a fresh VALLOW_STATE shows the hint once", () => {
   const path = fresh()

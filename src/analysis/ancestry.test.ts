@@ -1,12 +1,12 @@
 // Ported from Go v1 internal/ui/ancestry_test.go.
 import assert from "node:assert/strict"
-import { mkdtempSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { ancestryChain, MAX_ANCESTRY } from "./ancestry.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
-const dir = mkdtempSync(join(tmpdir(), "vallow-ancestry-"))
+const dir = temporaryFolder("vallow-ancestry-")
 function fixture(name: string, src: string): string {
   const p = join(dir, name)
   writeFileSync(p, src)

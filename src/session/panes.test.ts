@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { chmodSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { createStore } from "../core/store.ts"
 import type { Engine } from "../core/types.ts"
 import { agentOf, callerAgent, commentsPrompt, inputDraft, statusOf, visibleText } from "./panes.ts"
 import { startSessionServer } from "./server.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 /** `rex block call process` replies, measured 2026-12-21 (pi, agy) and inferred (claude). */
 const fg = (name: string, argv0: string, path: string, cwd = "/repo") => ({
@@ -41,7 +41,7 @@ const STATUS: Record<string, unknown> = {
  * from the tables above, logs every call, and fails for block:gone.
  */
 function fakeRex(t: TestContext): { log: () => string[][] } {
-  const bin = mkdtempSync(join(tmpdir(), "vallow-rex-"))
+  const bin = temporaryFolder("vallow-rex-")
   const logPath = join(bin, "log")
   writeFileSync(logPath, "")
   const blocks = ["block:vallow", "block:pi", "block:shell", "block:agy", "block:claude", "block:web"].map((id) => ({
@@ -80,7 +80,7 @@ if (argv[0] === "capture") process.stdout.write(${JSON.stringify(SCREENS)}[b] ??
 async function server(t: TestContext, env: NodeJS.ProcessEnv) {
   const store = createStore("/repo", "fake")
   const engine: Engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 1, findings: [] }) }
-  const s = await startSessionServer({ store, engine, dir: mkdtempSync(join(tmpdir(), "vallow-panes-")), env, command: "vallow2" })
+  const s = await startSessionServer({ store, engine, dir: temporaryFolder("vallow-panes-"), env, command: "vallow2" })
   t.after(() => s.close())
   return { store, server: s }
 }

@@ -8,5 +8,5 @@
     "rootDir": "src",
     "sourceMap": false
   },
-  "exclude": ["src/**/testdata", "src/**/*.test.ts", "src/ui/motion/harness.ts", "src/ui/motion/measure_vallow.mjs"]
+  "exclude": ["src/**/testdata", "src/**/*.test.ts", "src/testing", "src/ui/motion/harness.ts", "src/ui/motion/measure_vallow.mjs"]
 }

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
-import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { cpSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { createTestApp } from "tui"
@@ -11,6 +10,7 @@ import { parseReport } from "../engines/fallow.ts"
 import { vallowApp } from "../ui/app.ts"
 import { bindCommands, commands, type Command } from "../ui/commands.ts"
 import { agentPolicy } from "./agent.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const here = new URL(".", import.meta.url).pathname
 const report = (): RunResult => parseReport(readFileSync(`${here}../engines/testdata/combined-v3.json`, "utf8"))
@@ -26,7 +26,7 @@ function contents(dir: string): Record<string, string> {
 }
 
 function setup(table: readonly Command[] = commands) {
-  const root = mkdtempSync(join(tmpdir(), "vallow-agent-"))
+  const root = temporaryFolder("vallow-agent-")
   cpSync(`${here}../ui/draw/testdata/project`, root, { recursive: true })
   const store = createStore(root, "fallow")
   store.dispatch({ type: "run-started", at: 0 })

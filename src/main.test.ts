@@ -3,10 +3,8 @@
 // test needs no native module.
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { test } from "node:test"
+import { temporaryFolder } from "./testing/temporary_folder.ts"
 
 // Runs argv[3:] on a pty, presses q once the screen has drawn, and prints
 // what happened as JSON: whether it drew, whether it exited in time, and how.
@@ -42,7 +40,7 @@ print(json.dumps({"drew": drew, "exited": exited, "seconds": time.time() - t, "c
 `
 
 test("q ends the vallow process within 3 s, not only its screen", () => {
-  const state = mkdtempSync(join(tmpdir(), "vallow-quit-"))
+  const state = temporaryFolder("vallow-quit-")
   const r = spawnSync("python3", ["-I", "-c", PTY_QUIT, "10", "3", process.execPath, "src/main.ts", "--input", "src/engines/testdata/combined-v3.json"], {
     env: { ...process.env, VALLOW_STATE: state, TERM: "xterm-256color" },
     encoding: "utf8",

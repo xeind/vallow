@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { DeadCodeFinding } from "../core/types.ts"
 import { DELEGATE_MODEL, delegationPrompt, launchAgent, openCommand, placement, splitBlockId, vallowCommand } from "./delegate.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const lodash: DeadCodeFinding = {
   id: "390e7819",
@@ -47,7 +47,7 @@ test("the prompt's command is node and the entry script under Node, the binary i
 })
 
 test("the prompt says plain vallow only when the vallow on PATH is this build", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-path-"))
+  const dir = temporaryFolder("vallow-path-")
   const main = join(dir, "main.ts")
   writeFileSync(main, "")
   const linked = join(dir, "bin")

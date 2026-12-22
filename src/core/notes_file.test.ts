@@ -1,17 +1,17 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { keepNotes, loadNotes, notesPath } from "./notes_file.ts"
 import { createStore } from "./store.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const note = (id: string, replyTo?: string) => ({
   id, author: "user" as const, findingId: "f1", body: `body ${id}`, createdAt: "2026-12-21", ...(replyTo ? { replyTo } : {}),
 })
 
 test("notes survive a restart: saved on change, loaded into a new store", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "vallow-notes-")), "n", "p.json")
+  const path = join(temporaryFolder("vallow-notes-"), "n", "p.json")
   const first = createStore("/p", "fallow")
   keepNotes(first, path)
   first.dispatch({ type: "note-added", note: note("user-1") })
@@ -26,7 +26,7 @@ test("notes survive a restart: saved on change, loaded into a new store", () => 
 })
 
 test("a broken or foreign file loads as no notes and keeps the good entries", () => {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-notes-"))
+  const dir = temporaryFolder("vallow-notes-")
   writeFileSync(join(dir, "bad.json"), "{not json")
   assert.deepEqual(loadNotes(join(dir, "bad.json")), [])
   assert.deepEqual(loadNotes(join(dir, "missing.json")), [])
@@ -43,14 +43,14 @@ test("each project gets its own file, inside the VALLOW_STATE folder when set", 
 })
 
 test("only note changes write the file", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "vallow-notes-")), "p.json")
+  const path = join(temporaryFolder("vallow-notes-"), "p.json")
   const store = createStore("/p", "fallow")
   keepNotes(store, path)
   store.dispatch({ type: "focus", findingId: "f1" })
   assert.throws(() => readFileSync(path))
 })
 
-const emptyFile = () => join(mkdtempSync(join(tmpdir(), "vallow-notes-")), "p.json")
+const emptyFile = () => join(temporaryFolder("vallow-notes-"), "p.json")
 const saved = (path: string) => loadNotes(path).map((n) => n.id)
 
 /** Two sessions open on one project, both started from the same saved notes. */

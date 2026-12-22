@@ -1,8 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { createConnection } from "node:net"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { createStore } from "../core/store.ts"
@@ -10,6 +9,7 @@ import type { Engine } from "../core/types.ts"
 import { listSessions } from "./client.ts"
 import { parseRequest } from "./protocol.ts"
 import { startSessionServer, type SessionServer } from "./server.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const engine: Engine = { name: "fake", run: async () => ({ engineVersion: "1", elapsedMs: 0, findings: [] }) }
 
@@ -32,7 +32,7 @@ function within<T>(ms: number, what: string, p: Promise<T>): Promise<T> {
 }
 
 test("the session directory is private and close removes the socket", LIMIT, async (t) => {
-  const dir = join(mkdtempSync(join(tmpdir(), "vallow-srv-")), "sessions")
+  const dir = join(temporaryFolder("vallow-srv-"), "sessions")
   const server = await serve(t, dir)
   assert.equal(statSync(dir).mode & 0o777, 0o700)
   assert.ok(existsSync(server.path))
@@ -41,7 +41,7 @@ test("the session directory is private and close removes the socket", LIMIT, asy
 })
 
 test("one connection gets one reply per line, in order, and errors for bad lines", LIMIT, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-srv-"))
+  const dir = temporaryFolder("vallow-srv-")
   const server = await serve(t, dir)
   const socket = createConnection(server.path)
   t.after(() => socket.destroy())
@@ -69,7 +69,7 @@ test("one connection gets one reply per line, in order, and errors for bad lines
 })
 
 test("list skips and removes a socket nobody listens on", LIMIT, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-srv-"))
+  const dir = temporaryFolder("vallow-srv-")
   const stale = join(dir, "deadbeef.sock")
   // A process killed while listening leaves its socket file behind.
   const child = spawn(

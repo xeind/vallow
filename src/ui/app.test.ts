@@ -3,8 +3,7 @@
 // built a command whose field nothing passed (review-2 C1, A, F2), so the
 // key stayed dead with every unit test green.
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { createStore } from "../core/store.ts"
@@ -12,12 +11,13 @@ import type { Engine } from "../core/types.ts"
 import { parseReport } from "../engines/fallow.ts"
 import { prepareVallow, wiredDeps } from "./app.ts"
 import type { Ctx } from "./commands.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const here = new URL(".", import.meta.url).pathname
 
 /** The ctx as runVallow builds it, wired the way main.ts wires a live project. */
 async function productionCtx(): Promise<Ctx> {
-  const dir = mkdtempSync(join(tmpdir(), "vallow-wiring-"))
+  const dir = temporaryFolder("vallow-wiring-")
   process.env["VALLOW_STATE"] = dir
   process.env["VALLOW_CONFIG"] = join(dir, "config.json")
   const store = createStore("src/ui/draw/testdata/project", "fallow")

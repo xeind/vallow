@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { createTestApp } from "tui"
@@ -32,6 +31,7 @@ import type { FixPlan, FixPreview } from "../engines/types.ts"
 import { startView } from "./flows/remember.ts"
 import { editorLaunch } from "./flows/editor.ts"
 import { comparedCopies, initialView, rowsOf, selectedNote, selectedRow, type AgentPane, type ViewState } from "./state.ts"
+import { temporaryFolder } from "../testing/temporary_folder.ts"
 
 const suppressLine = (rule: string) => ({
   type: "suppress-line", autoFixable: false, description: "suppress", comment: `// fallow-ignore-next-line ${rule}`,
@@ -92,7 +92,7 @@ interface Harness {
 async function harness(
   options: { findings?: Finding[]; table?: readonly Command[]; audit?: AuditSummary; record?: boolean } = {},
 ): Promise<Harness> {
-  const root = mkdtempSync(join(tmpdir(), "vallow-ux-"))
+  const root = temporaryFolder("vallow-ux-")
   const file = Array.from({ length: 40 }, (_, i) => `  line ${i + 1}`).join("\n")
   for (const name of ["a.ts", "b.ts", "c.ts"]) writeFileSync(join(root, name), file)
   const findings = options.findings ?? fixture()
@@ -696,7 +696,7 @@ test("c compares two copies of a clone; . and , step through the pairs", async (
 
 test("q saves the project's view; the next start comes back to it", async () => {
   const h = await harness()
-  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  h.ctx.statePath = statePath({ VALLOW_STATE: temporaryFolder("vallow-state-") })
   await h.press("2", "space", "q")
   assert.equal(h.quits, 1)
   const back = startView(h.root, h.ctx.statePath)
@@ -792,7 +792,7 @@ test("T previews each theme as the cursor moves; enter keeps it and remembers it
   const h = await harness()
   const f = fakeThemes("nightingale")
   h.ctx.themes = f.themes
-  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  h.ctx.statePath = statePath({ VALLOW_STATE: temporaryFolder("vallow-state-") })
   await h.press("T")
   assert.deepEqual(h.ctx.view.themePicker, { opened: "nightingale", index: 1 }, "the current theme is highlighted")
   await h.press("j", "j")
@@ -1055,7 +1055,7 @@ test("agy S3: enter keeps the highlighted theme even before it has loaded, and s
   const f = fakeThemes("nightingale")
   // set() loads asynchronously: current() lags behind the picker.
   h.ctx.themes = { ...f.themes, set: () => {}, pinned: "nord" }
-  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  h.ctx.statePath = statePath({ VALLOW_STATE: temporaryFolder("vallow-state-") })
   await h.press("T", "j", "j", "enter")
   assert.equal(loadState(h.ctx.statePath).theme, "github-light")
   assert.match(h.ctx.view.toasts.at(-1)?.text ?? "", /config\.json sets theme "nord"/)
@@ -1166,7 +1166,7 @@ test("review-4 P21: no fix, a file changed after the preview, or no preview wire
 const hasFallow = spawnSync("fallow", ["--version"]).status === 0
 
 test("review-4 P21 live: fallow's fix for useA on a fixture copy stops the finding; u brings it back", { skip: !hasFallow && "fallow not on PATH" }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "vallow-ux-fix-"))
+  const root = temporaryFolder("vallow-ux-fix-")
   cpSync(join(import.meta.dirname, "draw/testdata/health"), root, { recursive: true })
   try {
     const engine = fallowEngine()
@@ -1272,7 +1272,7 @@ test("review-3 D3: a row with a thread shows t in the footer, and R resolves and
 })
 
 test("review-3 D3 at 80 columns: with the first-run hint on, t comments follows ↵ open in the drawn footer", async () => {
-  const root = mkdtempSync(join(tmpdir(), "vallow-ux-"))
+  const root = temporaryFolder("vallow-ux-")
   writeFileSync(join(root, "a.ts"), "export function alpha() {}\n")
   const store = createStore(root, "fake")
   store.dispatch({ type: "run-finished", at: 0, result: { engineVersion: "1", elapsedMs: 1, findings: [dead("alpha", "unused-export", "a.ts", 1)] } })
@@ -1424,7 +1424,7 @@ test("A lists the agent panes, sends the prompt to the picked one and remembers 
     { block: "block:agy", agent: "agy", label: "agy: review" },
   ])
   h.ctx.agents = f.agents
-  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  h.ctx.statePath = statePath({ VALLOW_STATE: temporaryFolder("vallow-state-") })
   assert.ok(!helpEntries(h.ctx).some((e) => e.id === "agents.open"), "nothing to send yet")
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))
   await h.press("A")
@@ -1469,7 +1469,7 @@ test("review-3 D5: a pane with an unsent draft is marked, never sent to, and nev
   const h = await harness()
   const f = fakeAgents([{ block: "block:agy", agent: "agy", label: "agy", input: "draft" }])
   h.ctx.agents = f.agents
-  h.ctx.statePath = statePath({ VALLOW_STATE: mkdtempSync(join(tmpdir(), "vallow-state-")) })
+  h.ctx.statePath = statePath({ VALLOW_STATE: temporaryFolder("vallow-state-") })
   updateState(h.ctx.statePath, (s) => ({ ...s, agentPanes: { [h.root]: "block:agy" } }))
   h.ctx.store.dispatch(note("user-1", "alpha", "user"))
   await h.press("A")
