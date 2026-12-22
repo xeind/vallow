@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { Key } from "tui"
+import { newNoteId } from "../core/id.ts"
 import { fixedIds, openUserThreads, threadRoot } from "../core/session.ts"
 import { rerun } from "../core/store.ts"
 import type { Store } from "../core/store.ts"
@@ -353,14 +354,8 @@ function saveComment(ctx: Ctx): void {
   const body = c.text.trim()
   update(ctx, (v) => ({ ...v, overlay: undefined, composer: undefined, drafts: withoutDraft(v, key) }))
   if (!body) return
-  const s = ctx.store.get()
-  let n = 0
-  for (const note of s.notes) {
-    const m = /^user-(\d+)$/.exec(note.id)
-    if (m) n = Math.max(n, Number(m[1]))
-  }
   const note = {
-    id: `user-${n + 1}`,
+    id: newNoteId("user"),
     author: "user" as const,
     findingId: c.findingId,
     body,

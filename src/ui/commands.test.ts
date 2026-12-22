@@ -1092,7 +1092,8 @@ test("m writes a multi-line comment; ctrl+s saves it as a user note on the findi
   assert.equal(h.ctx.view.overlay, undefined)
   assert.equal(h.quits, 0)
   const [n] = h.ctx.store.get().notes
-  assert.deepEqual([n?.id, n?.author, n?.findingId, n?.body], ["user-1", "user", "alpha", "drop it\nq and j are text here"])
+  assert.match(n?.id ?? "", /^user-[0-9a-f]{8}$/)
+  assert.deepEqual([n?.author, n?.findingId, n?.body], ["user", "alpha", "drop it\nq and j are text here"])
   assert.equal(cursor(h), 0, "j typed, it did not move the list")
 })
 
@@ -1229,6 +1230,22 @@ test("review-4 E3: x on a comment with replies asks first; esc keeps it, y delet
   await h.press("u")
   assert.deepEqual(ids(), ["user-1", "agent-2", "user-3"], "u restores the comment and its replies")
   assert.equal(h.ctx.store.get().notes.find((n) => n.id === "user-3")?.replyTo, "agent-2")
+})
+
+test("a comment written after a delete keeps its own id when u restores the deleted one", async () => {
+  const h = await harness()
+  const write = async (body: string) => {
+    await h.press("m")
+    await h.type(body)
+    await h.press("ctrl+s")
+  }
+  await write("first")
+  await h.press("t", "x", "escape")
+  await write("second")
+  await h.press("u")
+  const notes = h.ctx.store.get().notes
+  assert.deepEqual(notes.map((n) => n.body).sort(), ["first", "second"])
+  assert.equal(new Set(notes.map((n) => n.id)).size, 2, "each comment has its own id")
 })
 
 test("review-4 E3: x on a note without replies deletes at once, and u in the thread restores it", async () => {

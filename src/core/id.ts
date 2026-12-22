@@ -27,3 +27,11 @@ export function uniqueIds<T extends { id: string }>(items: T[]): T[] {
     return n === 1 ? item : { ...item, id: `${item.id}-${n}` }
   })
 }
+
+/**
+ * A new note's id, "user-1f3a9c02". Random, not counted: a count gives out a
+ * deleted note's id again, and two sessions on one project count alike.
+ */
+export function newNoteId(author: "user" | "agent"): string {
+  return `${author}-${Math.floor(Math.random() * 2 ** 32).toString(16).padStart(8, "0")}`
+}
