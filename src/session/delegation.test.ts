@@ -194,6 +194,71 @@ test("a degraded rerun refuses to settle and says why", LIMIT, async (t) => {
   assert.equal(store.get().delegations[0]?.outcome, undefined)
 })
 
+/** A server whose `rex split` waits until the test lets it answer or fail. */
+async function heldLaunch(t: TestContext) {
+  const { store } = await rig(t)
+  const prompts: string[] = []
+  const waiting: Array<{ open(): void; fail(): void }> = []
+  const runner = (argv: string[]) =>
+    new Promise<string>((resolve, reject) => {
+      prompts.push(argv.at(-1) ?? "")
+      const block = `block:pi-${prompts.length}`
+      waiting.push({ open: () => resolve(JSON.stringify({ block_ids: [block] })), fail: () => reject(new Error("rex: no server")) })
+    })
+  const server = await startSessionServer({
+    store, engine: fixtureEngine(store.get().root), dir: mkdtempSync(join(tmpdir(), "vallow-dlg-")), env: { REX_BLOCK: "block:vallow" }, runner,
+  })
+  t.after(() => server.close())
+  return { store, server, prompts, waiting }
+}
+
+test("audit 4: hand-offs that overlap in time get their own ids, and both are tracked", LIMIT, async (t) => {
+  const { store, server, prompts, waiting } = await heldLaunch(t)
+  const both = [server.delegate(["aaaa0001"]), server.delegate(["bbbb0002"])]
+  for (const w of waiting) w.open()
+  await Promise.all(both)
+  assert.deepEqual(prompts.map((p) => /--delegation (d-\d+)/.exec(p)?.[1]), ["d-1", "d-2"])
+  assert.deepEqual(
+    store.get().delegations.map((d) => [d.id, d.findingIds, d.pane]),
+    [["d-1", ["aaaa0001"], "block:pi-1"], ["d-2", ["bbbb0002"], "block:pi-2"]],
+  )
+})
+
+test("audit 4: a finding an agent holds is refused, from the CLI too, until that hand-off settles", LIMIT, async (t) => {
+  const { server, prompts, waiting } = await heldLaunch(t)
+  const refused = { ok: false, error: "aaaa0001 is already handed to pi (d-1); `vallow session rerun --delegation d-1` settles it" }
+  const first = server.delegate(["aaaa0001"])
+  assert.deepEqual(await request(server.path, { op: "delegate", findingIds: ["bbbb0002", "aaaa0001"] }), refused, "while pi is still opening")
+  waiting[0]?.open()
+  await first
+  assert.deepEqual(await request(server.path, { op: "delegate", findingIds: ["aaaa0001"] }), refused, "while pi works")
+  assert.equal(prompts.length, 1, "no second agent started")
+  assert.equal((await request(server.path, { op: "rerun", delegation: "d-1" }, 10_000)).ok, true)
+  const retry = server.delegate(["aaaa0001"])
+  waiting[1]?.open()
+  assert.deepEqual(await retry, { pane: "block:pi-2" })
+})
+
+test("audit 4: a hand-off whose agent did not start leaves its findings free", LIMIT, async (t) => {
+  const { store, server, waiting } = await heldLaunch(t)
+  const first = server.delegate(["aaaa0001"])
+  waiting[0]?.fail()
+  await assert.rejects(first, /no server/)
+  assert.deepEqual(store.get().delegations, [])
+  const retry = server.delegate(["aaaa0001"])
+  waiting[1]?.open()
+  await retry
+})
+
+test("audit 4: an agent that settles before its launch returns keeps its outcome", LIMIT, async (t) => {
+  const { store, server, waiting } = await heldLaunch(t)
+  const first = server.delegate(["aaaa0001"])
+  assert.equal((await request(server.path, { op: "rerun", delegation: "d-1" }, 10_000)).ok, true)
+  waiting[0]?.open()
+  await first
+  assert.deepEqual(store.get().delegations.map((d) => [d.pane, d.outcome?.remaining]), [["block:pi-1", ["aaaa0001"]]])
+})
+
 test("delegating an unknown finding records nothing and starts nothing", LIMIT, async (t) => {
   const { store, server, splits } = await rig(t)
   await assert.rejects(server.delegate(["nope"]), /no finding nope/)

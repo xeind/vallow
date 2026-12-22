@@ -20,6 +20,8 @@ export type SessionAction =
   /** An undone suppress: the finding counts again. */
   | { type: "unsuppressed"; findingId: string }
   | { type: "delegated"; delegation: Delegation }
+  /** Its agent did not start: the findings are free again. */
+  | { type: "delegation-dropped"; id: string }
   /** Records which of its findings the last run still reports. Only the agent's own re-run sends it. */
   | { type: "delegation-settled"; id: string; at: number }
 
@@ -89,6 +91,8 @@ export function reduce(s: Session, a: SessionAction): Session {
       return { ...s, suppressed: s.suppressed.filter((id) => id !== a.findingId) }
     case "delegated":
       return { ...s, delegations: [...s.delegations.filter((d) => d.id !== a.delegation.id), a.delegation] }
+    case "delegation-dropped":
+      return { ...s, delegations: s.delegations.filter((d) => d.id !== a.id) }
     case "delegation-settled": {
       const target = s.delegations.find((d) => d.id === a.id)
       // On a degraded run the delegation stays open, so a broken file never reads as a fix.

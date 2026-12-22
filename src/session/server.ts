@@ -156,12 +156,26 @@ function createHandler(id: string, opts: ServerOptions): Handler {
       findings.push(f)
     }
     if (findings.length === 0) throw new Error("nothing to delegate")
+    for (const f of findings) {
+      const held = s.delegations.find((d) => !d.outcome && d.findingIds.includes(f.id))
+      if (held) throw new Error(`${f.id} is already handed to ${held.agent} (${held.id}); \`vallow session rerun --delegation ${held.id}\` settles it`)
+    }
     const delegationId = nextId("d", s.delegations)
     const prompt = delegationPrompt({ command: opts.command ?? vallowCommand(), root: s.root, sessionId: id, delegationId, findings })
-    const launch = await launchAgent(s.root, prompt, opts.env ?? process.env, opts.runner ?? runCommand)
-    const delegation: Delegation = { id: delegationId, findingIds: findings.map((f) => f.id), agent: "pi", pane: launch.pane, startedAt: Date.now() }
-    store.dispatch({ type: "delegated", delegation })
-    return { launch, delegation }
+    // Recorded before the agent opens, so a hand-off made meanwhile sees the id and the findings taken.
+    const reserved: Delegation = { id: delegationId, findingIds: findings.map((f) => f.id), agent: "pi", pane: null, startedAt: Date.now() }
+    store.dispatch({ type: "delegated", delegation: reserved })
+    try {
+      const launch = await launchAgent(s.root, prompt, opts.env ?? process.env, opts.runner ?? runCommand)
+      // The agent may have settled it already: keep that outcome.
+      const now = store.get().delegations.find((d) => d.id === delegationId) ?? reserved
+      const delegation: Delegation = { ...now, pane: launch.pane }
+      store.dispatch({ type: "delegated", delegation })
+      return { launch, delegation }
+    } catch (e) {
+      store.dispatch({ type: "delegation-dropped", id: delegationId })
+      throw e
+    }
   }
   const delegate = async (findingIds: string[]): Promise<Launch> => (await startDelegation(findingIds)).launch
 
