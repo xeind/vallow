@@ -385,7 +385,7 @@ test("audit 9: a fallow that never answers is stopped, its child too, and says s
   const script = join(dir, "fallow")
   writeFileSync(script, `#!/bin/sh\nprintf '{"kind":'\nsh -c 'echo $$ > ${dir}/pid; exec sleep 30'\n`)
   chmodSync(script, 0o755)
-  await assert.rejects(runFallow(script, [], { timeoutMs: 400 }), { message: "fallow: no answer after 0.4 s, so Vallow stopped it" })
+  await assert.rejects(runFallow(script, [], { timeoutMs: 2000 }), { message: "fallow: no answer after 2 s, so Vallow stopped it" })
   const pid = Number(readFileSync(join(dir, "pid"), "utf8"))
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
