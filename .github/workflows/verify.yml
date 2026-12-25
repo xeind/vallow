@@ -22,5 +22,4 @@ jobs:
       # optional native build uses; verify does not need it.
       - run: npm ci --ignore-scripts
       - run: npm install -g fallow@3.33.1
-      - run: sudo apt-get install -y ripgrep
       - run: ./.agents/verify.sh
