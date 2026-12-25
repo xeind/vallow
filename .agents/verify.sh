@@ -11,10 +11,13 @@ echo "== build (v2, what npm pack ships)"
 npm run -s build
 
 echo "== colours only in src/ui/theme (v2)"
-if rg -n '#[0-9a-fA-F]{6}\b' src --glob '!src/ui/theme/**' --glob '!**/testdata/**' --glob '!**/*.test.ts'; then
-  echo "hex colour outside src/ui/theme: read it from a theme role"
-  exit 1
-fi
+status=0
+git grep --untracked -nE '#[0-9a-fA-F]{6}([^0-9a-zA-Z_]|$)' -- src ':!src/ui/theme' ':!**/testdata/**' ':!*.test.ts' || status=$?
+case $status in
+  0) echo "hex colour outside src/ui/theme: read it from a theme role"; exit 1 ;;
+  1) ;;
+  *) echo "the colour search failed: git grep exit $status"; exit 1 ;;
+esac
 
 echo "== node --test (v2)"
 node --test 'src/**/*.test.ts'
