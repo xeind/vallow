@@ -18,9 +18,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      # scriptc's install script downloads a native compiler that only the
-      # optional native build uses; verify does not need it.
-      - run: npm ci --ignore-scripts
+      # scriptc is the compiler of the optional native build, which verify does
+      # not run. --ignore-scripts skips its download and --omit=optional its
+      # platform packages.
+      - run: npm ci --ignore-scripts --omit=optional
       - run: npm install -g fallow@3.33.1
       - run: sudo apt-get install -y ripgrep
       - run: ./.agents/verify.sh
