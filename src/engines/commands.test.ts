@@ -387,6 +387,15 @@ test("audit 9: a fallow that never answers is stopped, its child too, and says s
   chmodSync(script, 0o755)
   await assert.rejects(runFallow(script, [], { timeoutMs: 2000 }), { message: "fallow: no answer after 2 s, so Vallow stopped it" })
   const pid = Number(readFileSync(join(dir, "pid"), "utf8"))
+  const exists = () => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  // A killed process keeps its pid until the system reaps it.
+  for (let i = 0; i < 100 && exists(); i++) await new Promise((r) => setTimeout(r, 20))
   assert.throws(() => process.kill(pid, 0), /ESRCH/)
 })
 
